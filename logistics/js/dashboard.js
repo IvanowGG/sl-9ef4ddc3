@@ -161,5 +161,6 @@ function dayDetail(d, x, s, m) {
     card('Хронология', tl.length ? h('ol', { class: 'timeline' }, tl.map((e) =>
       h('li', { class: `k-${e.kind}` }, h('time', null, A.fmtTime(e.t)), h('span', { class: 'kind' }, KIND[e.kind]), h('b', null, e.label), e.detail ? h('small', null, e.detail) : null)))
       : h('p', { class: 'muted' }, 'Няма записани събития.')),
+    h('div', { class: 'span2' }, card('Карта на деня – маршрут и поръчки', mapCard(s, A.mapPoints([d]), { day: true }))),
   );
 }

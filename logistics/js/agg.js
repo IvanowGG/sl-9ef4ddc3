@@ -476,7 +476,7 @@ export function timeline(d, settings) {
   return t.sort((a, b) => a.t - b.t);
 }
 
-/** Points for the map: delivery spots, event positions and a GPS track when the day JSON has one. */
+/** Points for the map: delivered orders, event positions and the GPS route (segments) of each day. */
 export function mapPoints(days) {
   const deliveries = [];
   const events = [];
@@ -484,16 +484,24 @@ export function mapPoints(days) {
   for (const d of days) {
     for (const o of orders(d)) {
       if (Array.isArray(o.dest) && o.dest.length === 2 && o.dest.every(Number.isFinite)) {
-        deliveries.push({ lat: o.dest[0], lon: o.dest[1], date: d.date, t: o.del, label: o.addr || o.cust || '' });
+        deliveries.push({
+          lat: o.dest[0], lon: o.dest[1], date: d.date, t: o.del, at: o.at, label: o.addr || o.cust || '',
+          ext: o.ext || '', cust: o.cust || '', r: o.r || '', pay: o.pay || 'CASH', amt: num(o.amt),
+        });
       }
     }
     for (const e of d.events || []) {
       if (Number.isFinite(e.lat) && Number.isFinite(e.lon)) events.push({ lat: e.lat, lon: e.lon, t: e.t, ty: e.ty, date: d.date });
     }
-    // Optional "track": [[lat, lon, t?], …] or [{lat, lon, t}, …] (not written by the app today).
-    if (Array.isArray(d.track) && d.track.length > 1) {
-      const pts = d.track.map((p) => (Array.isArray(p) ? [p[0], p[1]] : [p?.lat, p?.lon])).filter((p) => p.every(Number.isFinite));
-      if (pts.length > 1) tracks.push({ date: d.date, points: pts });
+    // "track" from the app: segments [[[lat, lon, tSec], …], …]; older/other shape: one list [[lat, lon, t?], …].
+    if (Array.isArray(d.track) && d.track.length) {
+      const segs = Array.isArray(d.track[0]) && Array.isArray(d.track[0][0]) ? d.track : [d.track];
+      for (const seg of segs) {
+        if (!Array.isArray(seg)) continue;
+        const pts = seg.map((p) => (Array.isArray(p) ? [p[0], p[1], p[2]] : [p?.lat, p?.lon, p?.t]))
+          .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+        if (pts.length > 1) tracks.push({ date: d.date, points: pts.map((p) => [p[0], p[1]]), t0: pts[0][2], t1: pts[pts.length - 1][2] });
+      }
     }
   }
   return { deliveries, events, tracks };
