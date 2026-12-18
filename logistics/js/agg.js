@@ -1,0 +1,500 @@
+// Pure aggregation of Shift Ledger day JSON (work_days.data) — no DOM, no network. Tested by agg.test.mjs.
+//
+// The rules are ported 1:1 from the app (app/src/main/java/com/shiftledger/app/data):
+//   Calc.kt   – km, fuel (km × ratePerKm or fuelOverride), cash, carry-over, tips (= extra cash after the count), net
+//   Work.kt   – Pay.tiered: orders 1..tierLimit of a month pay payLow, later ones payHigh; bonusOrders are paid too
+//   Settle.kt – owed per restaurant, late (office) handovers, what is still owed to the office
+// Settings (payLow / payHigh / tierLimit / rates / restaurants / zones) come from user_settings.data.
+
+export const TZ = 'Europe/Sofia';
+
+export const DEFAULTS = Object.freeze({
+  currency: '€',
+  defaultRate: 0.20,
+  carryOverCash: true,
+  defaultStartCash: 0,
+  startDate: '',
+  startMoney: null,
+  payLow: 1.33,
+  payHigh: 1.99,
+  tierLimit: 400,
+  dailyTarget: 0,
+  restaurants: [],
+  zones: [],
+});
+
+const num = (v, def = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
+const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Settings JSON (Json.settingsToJson) → the fields the dashboard needs, with the app's defaults. */
+export function settingsFrom(json) {
+  const o = json && typeof json === 'object' ? json : {};
+  return {
+    currency: typeof o.currency === 'string' ? o.currency : DEFAULTS.currency,
+    defaultRate: num(o.defaultRate, DEFAULTS.defaultRate),
+    carryOverCash: typeof o.carryOverCash === 'boolean' ? o.carryOverCash : DEFAULTS.carryOverCash,
+    defaultStartCash: num(o.defaultStartCash, DEFAULTS.defaultStartCash),
+    startDate: /^\d{4}-\d{2}-\d{2}$/.test(o.startDate || '') ? o.startDate : '',
+    startMoney: numOrNull(o.startMoney),
+    payLow: num(o.payLow, DEFAULTS.payLow),
+    payHigh: num(o.payHigh, DEFAULTS.payHigh),
+    tierLimit: Number.isInteger(o.tierLimit) ? o.tierLimit : DEFAULTS.tierLimit,
+    dailyTarget: num(o.dailyTarget, 0),
+    restaurants: Array.isArray(o.restaurants) ? o.restaurants.filter((r) => r && r.id) : [],
+    zones: Array.isArray(o.zones) ? o.zones.filter((z) => z && z.id) : [],
+  };
+}
+
+/** Money to whole cents, half away from zero (Calc.r2). */
+export function r2(v) {
+  if (!Number.isFinite(v)) return 0;
+  const cents = Math.floor(Math.abs(v) * 100 + 0.5 + 1e-7);
+  if (cents === 0) return 0;
+  return (v < 0 ? -cents : cents) / 100;
+}
+const cents = (v) => Math.round(r2(v) * 100);
+
+// ---------------------------------------------------------------------------------------------------------------
+// One day (Calc / Settle)
+// ---------------------------------------------------------------------------------------------------------------
+
+const orders = (d) => (Array.isArray(d.orders) ? d.orders : []);
+const sumOf = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const vals = (o) => (o && typeof o === 'object' ? Object.values(o).map((v) => num(v)) : []);
+
+export const km = (d) => numOrNull(d.kmManual) ?? num(d.kmTracked);
+export const fuel = (d) => numOrNull(d.fuelOverride) ?? r2(km(d) * num(d.ratePerKm, 0.2));
+export const spent = (d) => r2(sumOf(d.expenses || [], (e) => num(e.amount)));
+export const endCash = (d) => r2(num(d.paper) + num(d.coins) + num(d.smallChange));
+export const handed = (d) => r2(sumOf(vals(d.handedOver), (x) => x));
+export const withdrawn = (d) => r2(sumOf(d.withdrawals || [], (w) => num(w.a)));
+export const lateTotal = (d) => r2(sumOf((d.settlements || []).filter((s) => s.late), (s) => num(s.a)));
+export const paidOrders = (d) => orders(d).length + Math.max(0, d.bonusOrders | 0);
+
+/** Cash taken from customers (belongs to the restaurants). */
+export function collected(d) {
+  const declared = d.declaredOwed && Object.keys(d.declaredOwed).length ? d.declaredOwed : null;
+  if (declared) return r2(handed(d) + sumOf(vals(declared), (x) => x));
+  return r2(sumOf(orders(d).filter((o) => (o.pay || 'CASH') === 'CASH'), (o) => num(o.amt)));
+}
+
+/** Is the end cash count known? (Json: missing cashCounted = status DONE) */
+export function counted(d) {
+  const cc = typeof d.cashCounted === 'boolean' ? d.cashCounted : d.status === 'DONE';
+  return cc || (d.status === 'DONE' && !d.closedNoCount);
+}
+
+export function hours(d) {
+  const s = numOrNull(d.startedAt);
+  const e = numOrNull(d.endedAt);
+  if (s == null || e == null || e <= s) return null;
+  return Math.max(0, (e - s) / 3_600_000 - (d.breakMin | 0) / 60);
+}
+
+/** Cash collected per restaurant (CASH orders). */
+export function collectedBy(d) {
+  const m = {};
+  for (const o of orders(d)) {
+    if ((o.pay || 'CASH') !== 'CASH') continue;
+    m[o.r] = (m[o.r] || 0) + num(o.amt);
+  }
+  for (const k of Object.keys(m)) m[k] = r2(m[k]);
+  return m;
+}
+
+/** Still owed per restaurant (Settle.owedBy): declared amounts win; late settlements are taken off. */
+export function owedBy(d) {
+  let base;
+  if (d.declaredOwed && Object.keys(d.declaredOwed).length) {
+    base = { ...d.declaredOwed };
+  } else {
+    const c = collectedBy(d);
+    const h = d.handedOver || {};
+    base = {};
+    for (const k of new Set([...Object.keys(c), ...Object.keys(h)])) base[k] = (c[k] || 0) - num(h[k]);
+  }
+  const out = {};
+  for (const [rid, v] of Object.entries(base)) {
+    const late = sumOf((d.settlements || []).filter((s) => s.late && s.r === rid), (s) => num(s.a));
+    const left = r2(num(v) - late);
+    if (left > 0.004) out[rid] = left;
+  }
+  return out;
+}
+
+export const owed = (d) => r2(sumOf(Object.values(owedBy(d)), (x) => x));
+
+/** Something still has to be handed over and the day isn't marked settled. */
+export const pending = (d) => d.status !== 'ACTIVE' && !d.settled && owed(d) > 0.004;
+
+/** Restaurant cash not handed over yet, per restaurant (Settle.owedToOffice). */
+export function owedToOffice(days) {
+  const m = {};
+  for (const d of days) {
+    if (d.status === 'DONE' && !pending(d)) continue;
+    for (const [rid, v] of Object.entries(owedBy(d))) m[rid] = (m[rid] || 0) + v;
+  }
+  for (const k of Object.keys(m)) {
+    m[k] = r2(m[k]);
+    if (m[k] <= 0.004) delete m[k];
+  }
+  return m;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// History (Calc.Ledger): pay tier within the month, carried start cash, late handovers
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Pay for count orders when before were already done earlier in the same month (Pay.tiered). */
+export function tiered(before, count, s) {
+  if (count <= 0) return 0;
+  const low = Math.min(Math.max(s.tierLimit - before, 0), count);
+  return r2(low * s.payLow + (count - low) * s.payHigh);
+}
+
+export class Ledger {
+  constructor(days, settings) {
+    this.s = settings;
+    this.sorted = [...days].filter((d) => d && d.date).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    this.index = new Map(this.sorted.map((d, i) => [d.date, i]));
+    const n = this.sorted.length;
+    this.ordersCum = new Array(n + 1).fill(0);
+    this.lastDone = new Array(n + 1).fill(-1);
+    for (let i = 0; i < n; i++) {
+      const d = this.sorted[i];
+      this.ordersCum[i + 1] = this.ordersCum[i] + paidOrders(d);
+      this.lastDone[i + 1] = d.status === 'DONE' ? i : this.lastDone[i];
+    }
+    // Late handovers leave the wallet after the latest cash count made before them.
+    const counts = this.sorted.filter((d) => d.status === 'DONE' && d.endedAt != null).sort((a, b) => a.endedAt - b.endedAt);
+    this.lateOut = new Map();
+    for (const d of this.sorted) {
+      for (const st of d.settlements || []) {
+        if (!st.late) continue;
+        let lo = 0;
+        let hi = counts.length;
+        while (lo < hi) { const mid = (lo + hi) >>> 1; if (counts[mid].endedAt <= st.t) lo = mid + 1; else hi = mid; }
+        const home = lo > 0 && counts[lo - 1].date >= d.date ? counts[lo - 1].date : d.date;
+        this.lateOut.set(home, (this.lateOut.get(home) || 0) + cents(num(st.a)));
+      }
+    }
+    this.cache = new Map();
+  }
+
+  before(date) {
+    let lo = 0;
+    let hi = this.sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >>> 1; if (this.sorted[mid].date < date) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+
+  /** Paid orders on days before date in the same month. */
+  ordersBefore(date) { return this.ordersCum[this.before(date)] - this.ordersCum[this.before(date.slice(0, 7))]; }
+
+  carry(d) { return r2(endCash(d) - withdrawn(d) - (this.lateOut.get(d.date) || 0) / 100); }
+
+  firstStart(date) {
+    const s = this.s;
+    return s.startMoney != null && (!s.startDate || date >= s.startDate) ? s.startMoney : s.defaultStartCash;
+  }
+
+  carryAt(i, depth = 0) {
+    const d = this.sorted[i];
+    if (counted(d) || depth > 60) return this.carry(d);
+    const prev = this.s.carryOverCash && this.lastDone[i] >= 0 ? this.carryAt(this.lastDone[i], depth + 1) : null;
+    const start = numOrNull(d.startCash) ?? prev ?? this.firstStart(d.date);
+    return r2(start + collected(d) - handed(d) - spent(d) - withdrawn(d) - (this.lateOut.get(d.date) || 0) / 100);
+  }
+
+  startCash(d) {
+    if (numOrNull(d.startCash) != null) return d.startCash;
+    const j = this.lastDone[this.before(d.date)];
+    if (this.s.carryOverCash && j >= 0) return this.carryAt(j);
+    return this.firstStart(d.date);
+  }
+
+  /** Everything about one day (DaySummary + dashboard extras). */
+  summary(d) {
+    if (this.cache.has(d.date)) return this.cache.get(d.date);
+    const s = this.s;
+    const os = orders(d);
+    const start = this.startCash(d);
+    const end = endCash(d);
+    const sp = spent(d);
+    const col = collected(d);
+    const hand = handed(d);
+    const isCounted = counted(d);
+    const tips = isCounted ? r2(end - start - (col - hand - sp)) : null;
+    const orderPay = tiered(this.ordersBefore(d.date), paidOrders(d), s);
+    const f = fuel(d);
+    const cashOrders = os.filter((o) => (o.pay || 'CASH') === 'CASH');
+    const res = {
+      date: d.date,
+      status: d.status || 'AWAITING',
+      orders: os.length,
+      bonusOrders: Math.max(0, d.bonusOrders | 0),
+      orderPay,
+      km: km(d),
+      fuel: f,
+      startCash: start,
+      endCash: end,
+      spent: sp,
+      cashCollected: col,
+      handedOver: hand,
+      cashCounted: isCounted,
+      tips,
+      onlineTips: r2(sumOf(os, (o) => Math.max(0, num(o.tip)))),
+      cashOrders: cashOrders.length,
+      paidOrders: os.length - cashOrders.length,
+      paidOnline: r2(sumOf(os.filter((o) => (o.pay || 'CASH') !== 'CASH'), (o) => num(o.amt))),
+      bags: sumOf(os, (o) => Math.max(0, o.bags | 0)),
+      hours: hours(d),
+      owed: owed(d),
+      settled: !!d.settled,
+      pending: pending(d),
+      net: r2(orderPay + f + (tips ?? 0) - sp),
+      startedAt: numOrNull(d.startedAt),
+      endedAt: numOrNull(d.endedAt),
+    };
+    this.cache.set(d.date, res);
+    return res;
+  }
+}
+
+/** Summaries of every day, by date. */
+export function summarize(days, settings) {
+  const l = new Ledger(days, settings);
+  return l.sorted.map((d) => l.summary(d));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Periods
+// ---------------------------------------------------------------------------------------------------------------
+
+const toD = (iso) => new Date(iso + 'T00:00:00Z');
+const iso = (dt) => dt.toISOString().slice(0, 10);
+export const addDays = (isoDate, n) => { const x = toD(isoDate); x.setUTCDate(x.getUTCDate() + n); return iso(x); };
+/** Monday of the ISO week of isoDate. */
+export const weekStart = (isoDate) => { const x = toD(isoDate); return addDays(isoDate, -((x.getUTCDay() + 6) % 7)); };
+const monthEnd = (isoDate) => { const x = toD(isoDate.slice(0, 7) + '-01'); x.setUTCMonth(x.getUTCMonth() + 1); x.setUTCDate(0); return iso(x); };
+
+const MONTHS = ['януари', 'февруари', 'март', 'април', 'май', 'юни', 'юли', 'август', 'септември', 'октомври', 'ноември', 'декември'];
+const fmtDay = (isoDate) => { const [y, m, d] = isoDate.split('-'); return `${+d}.${m}.${y}`; };
+
+/** kind: day | week | month | all → { from, to, label } (inclusive ISO dates). */
+export function periodRange(kind, anchor, settings, days = []) {
+  if (kind === 'day') return { from: anchor, to: anchor, label: fmtDay(anchor) };
+  if (kind === 'week') {
+    const from = weekStart(anchor);
+    const to = addDays(from, 6);
+    return { from, to, label: `${fmtDay(from)} – ${fmtDay(to)}` };
+  }
+  if (kind === 'month') {
+    const from = anchor.slice(0, 7) + '-01';
+    const [y, m] = anchor.split('-');
+    return { from, to: monthEnd(anchor), label: `${MONTHS[+m - 1]} ${y}` };
+  }
+  const first = days.reduce((m, d) => (d.date < m ? d.date : m), '9999-12-31');
+  const from = settings?.startDate || (first === '9999-12-31' ? anchor : first);
+  return { from, to: '9999-12-31', label: `от ${fmtDay(from)}` };
+}
+
+/** Moves the anchor one period back (dir = -1) or forward (+1). */
+export function shiftAnchor(kind, anchor, dir) {
+  if (kind === 'day') return addDays(anchor, dir);
+  if (kind === 'week') return addDays(anchor, 7 * dir);
+  if (kind === 'month') {
+    const x = toD(anchor.slice(0, 7) + '-01');
+    x.setUTCMonth(x.getUTCMonth() + dir);
+    return iso(x);
+  }
+  return anchor;
+}
+
+export const inRange = (date, r) => date >= r.from && date <= r.to;
+
+/** A day counts as worked when it has orders, a start time or bonus orders. */
+export const worked = (s) => s.orders > 0 || s.startedAt != null || s.bonusOrders > 0;
+
+/** Totals of day summaries. */
+export function totals(sums) {
+  const w = sums.filter(worked);
+  const t = {
+    days: w.length,
+    closed: w.filter((s) => s.status === 'DONE').length,
+    orders: 0, bonusOrders: 0, orderPay: 0, km: 0, fuel: 0, tips: 0, onlineTips: 0, spent: 0, net: 0,
+    cashCollected: 0, paidOnline: 0, cashOrders: 0, paidOrders: 0, bags: 0, hours: 0, owed: 0,
+  };
+  for (const s of w) {
+    for (const k of ['orders', 'bonusOrders', 'orderPay', 'km', 'fuel', 'onlineTips', 'spent', 'net', 'cashCollected',
+      'paidOnline', 'cashOrders', 'paidOrders', 'bags', 'owed']) t[k] += s[k];
+    t.tips += s.tips ?? 0;
+    t.hours += s.hours ?? 0;
+  }
+  for (const k of ['orderPay', 'fuel', 'tips', 'onlineTips', 'spent', 'net', 'cashCollected', 'paidOnline', 'owed']) t[k] = r2(t[k]);
+  t.km = Math.round(t.km * 10) / 10;
+  t.perHour = t.hours >= 0.1 ? r2(t.net / t.hours) : null;
+  t.perOrder = t.orders > 0 ? r2(t.net / t.orders) : null;
+  t.avgNet = t.days ? r2(t.net / t.days) : null;
+  return t;
+}
+
+/** The current ISO week of anchor vs the one before. */
+export function weekCompare(sums, anchor) {
+  const cur = { from: weekStart(anchor), to: addDays(weekStart(anchor), 6) };
+  const prev = { from: addDays(cur.from, -7), to: addDays(cur.from, -1) };
+  return {
+    cur: { ...cur, ...totals(sums.filter((s) => inRange(s.date, cur))) },
+    prev: { ...prev, ...totals(sums.filter((s) => inRange(s.date, prev))) },
+  };
+}
+
+export const bestDays = (sums, n = 5) => sums.filter(worked).sort((a, b) => b.net - a.net || b.orders - a.orders).slice(0, n);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Breakdowns
+// ---------------------------------------------------------------------------------------------------------------
+
+export const restaurantName = (settings, id) => settings.restaurants.find((r) => r.id === id)?.name || id || '—';
+
+/** Per restaurant: orders, cash collected, handed over (in shift + late), still owed. */
+export function byRestaurant(days, settings) {
+  const m = new Map();
+  const row = (rid) => {
+    if (!m.has(rid)) m.set(rid, { id: rid, name: restaurantName(settings, rid), orders: 0, cash: 0, paidOnline: 0, handed: 0, late: 0, owed: 0 });
+    return m.get(rid);
+  };
+  for (const d of days) {
+    for (const o of orders(d)) {
+      const r = row(o.r);
+      r.orders++;
+      if ((o.pay || 'CASH') === 'CASH') r.cash += num(o.amt); else r.paidOnline += num(o.amt);
+    }
+    for (const [rid, v] of Object.entries(d.handedOver || {})) row(rid).handed += num(v);
+    for (const st of d.settlements || []) if (st.late) row(st.r).late += num(st.a);
+    for (const [rid, v] of Object.entries(owedBy(d))) row(rid).owed += v;
+  }
+  return [...m.values()].map((r) => ({ ...r, cash: r2(r.cash), paidOnline: r2(r.paidOnline), handed: r2(r.handed), late: r2(r.late), owed: r2(r.owed) }))
+    .sort((a, b) => b.orders - a.orders || b.cash - a.cash);
+}
+
+const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' });
+const timeFmt = new Intl.DateTimeFormat('bg-BG', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+export const hourOf = (ms) => parseInt(hourFmt.format(new Date(ms)), 10) % 24;
+export const fmtTime = (ms) => (ms == null ? '—' : timeFmt.format(new Date(ms)));
+
+/**
+ * Orders and their pay by hour of day (Europe/Sofia, by the time the order was taken). Each order is paid at the
+ * rate of its place in the month (1..tierLimit → payLow, later → payHigh), like Pay.tiered.
+ * history = every day of the driver (for the month counts), days = the period shown.
+ */
+export function byHour(days, settings, history = days) {
+  const l = new Ledger(history, settings);
+  const buckets = Array.from({ length: 24 }, (_, h) => ({ hour: h, orders: 0, pay: 0 }));
+  for (const d of days) {
+    let n = l.ordersBefore(d.date);
+    for (const o of [...orders(d)].sort((a, b) => num(a.at) - num(b.at))) {
+      n++;
+      if (!o.at) continue;
+      const b = buckets[hourOf(o.at)];
+      b.orders++;
+      b.pay += n <= settings.tierLimit ? settings.payLow : settings.payHigh;
+    }
+  }
+  for (const b of buckets) b.pay = r2(b.pay);
+  return buckets;
+}
+
+/** Average minutes: taken → delivered, left the restaurant → delivered, at the address → delivered. */
+export function deliveryTimes(days) {
+  const acc = { taken: [], road: [], door: [] };
+  for (const d of days) {
+    for (const o of orders(d)) {
+      if (o.del && o.at && o.del > o.at) acc.taken.push((o.del - o.at) / 60000);
+      if (o.del && o.left && o.del > o.left) acc.road.push((o.del - o.left) / 60000);
+      if (o.del && o.arr && o.del >= o.arr) acc.door.push((o.del - o.arr) / 60000);
+    }
+  }
+  const avg = (a) => (a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null);
+  return { taken: avg(acc.taken), road: avg(acc.road), door: avg(acc.door), n: acc.taken.length };
+}
+
+/** Every handover ("отчет") in the days, newest first. */
+export function settlementHistory(days, settings) {
+  const out = [];
+  for (const d of days) {
+    for (const st of d.settlements || []) {
+      out.push({
+        date: d.date, t: num(st.t), restaurant: restaurantName(settings, st.r), amount: r2(num(st.a)),
+        place: st.p === 'OFFICE' ? 'офис' : 'ресторант', late: !!st.late, note: st.n || '',
+      });
+    }
+  }
+  return out.sort((a, b) => b.t - a.t);
+}
+
+const EV = {
+  SHIFT_START: 'Начало на смяната', ENTER_ZONE: 'В зона', LEAVE_ZONE: 'Излезе от зона', REDIRECT: 'Пренасочен',
+  ARRIVE_RESTAURANT: 'В ресторанта', ORDERS_ASSIGNED: 'Взе поръчки', LEAVE_RESTAURANT: 'Тръгна от ресторанта',
+  DELIVERED: 'Доставено', HANDOVER: 'Предаде пари', SHIFT_END: 'Край на смяната',
+};
+const zoneName = (settings, id) => settings.zones.find((z) => z.id === id)?.name || id;
+
+/**
+ * The day as one sorted list: shift start/end, every order (taken, left the restaurant, at the address, delivered),
+ * the app's events, parking stays and handovers. kind: shift | order | event | parking | cash.
+ */
+export function timeline(d, settings) {
+  const t = [];
+  const add = (at, kind, label, detail = '', extra = {}) => { if (Number.isFinite(at) && at > 0) t.push({ t: at, kind, label, detail, ...extra }); };
+  if (d.happyStart && d.happyStart !== d.startedAt) add(d.happyStart, 'shift', 'Happy: онлайн');
+  add(d.startedAt, 'shift', 'Начало на смяната');
+  const os = [...orders(d)].sort((a, b) => num(a.at) - num(b.at));
+  os.forEach((o, i) => {
+    const no = `№${i + 1}${o.ext ? ' (' + o.ext + ')' : ''}`;
+    const rest = restaurantName(settings, o.r);
+    const pay = (o.pay || 'CASH') === 'CASH' ? `в брой ${r2(num(o.amt)).toFixed(2)}` : `платена ${r2(num(o.amt)).toFixed(2)}`;
+    add(o.at, 'order', `Поръчка ${no} приета`, `${rest} · ${pay}${o.tip ? ' · бакшиш ' + o.tip.toFixed(2) : ''}${o.bags ? ' · торби ' + o.bags : ''}`, { order: o.id });
+    add(o.left, 'order', `Поръчка ${no}: тръгна от ресторанта`, rest, { order: o.id });
+    add(o.arr, 'order', `Поръчка ${no}: при клиента`, [o.cust, o.addr].filter(Boolean).join(' · '), { order: o.id });
+    add(o.del, 'order', `Поръчка ${no} доставена`, [o.cust, o.addr, o.leg ? `${o.leg.toFixed(1)} км` : ''].filter(Boolean).join(' · '), { order: o.id });
+  });
+  const covered = new Set(['SHIFT_START', 'SHIFT_END', 'DELIVERED', 'ORDERS_ASSIGNED']);
+  for (const e of d.events || []) {
+    if (covered.has(e.ty)) continue;
+    const where = e.z ? zoneName(settings, e.z) : e.r ? restaurantName(settings, e.r) : '';
+    add(e.t, 'event', EV[e.ty] || e.ty, [where, e.i].filter(Boolean).join(' · '));
+  }
+  for (const p of d.parking || []) {
+    add(p.in, 'parking', 'Паркинг: влезе', p.al ? 'аларма за времето' : '');
+    if (p.out) add(p.out, 'parking', 'Паркинг: излезе', `${Math.round((p.out - p.in) / 60000)} мин`);
+  }
+  for (const st of d.settlements || []) {
+    add(st.t, 'cash', st.p === 'OFFICE' ? 'Отчет в офиса' : 'Отчет в ресторанта', `${restaurantName(settings, st.r)} · ${r2(num(st.a)).toFixed(2)}${st.late ? ' · късно' : ''}`);
+  }
+  add(d.endedAt, 'shift', d.autoStopped ? 'Край на смяната (автоматично)' : 'Край на смяната');
+  return t.sort((a, b) => a.t - b.t);
+}
+
+/** Points for the map: delivery spots, event positions and a GPS track when the day JSON has one. */
+export function mapPoints(days) {
+  const deliveries = [];
+  const events = [];
+  const tracks = [];
+  for (const d of days) {
+    for (const o of orders(d)) {
+      if (Array.isArray(o.dest) && o.dest.length === 2 && o.dest.every(Number.isFinite)) {
+        deliveries.push({ lat: o.dest[0], lon: o.dest[1], date: d.date, t: o.del, label: o.addr || o.cust || '' });
+      }
+    }
+    for (const e of d.events || []) {
+      if (Number.isFinite(e.lat) && Number.isFinite(e.lon)) events.push({ lat: e.lat, lon: e.lon, t: e.t, ty: e.ty, date: d.date });
+    }
+    // Optional "track": [[lat, lon, t?], …] or [{lat, lon, t}, …] (not written by the app today).
+    if (Array.isArray(d.track) && d.track.length > 1) {
+      const pts = d.track.map((p) => (Array.isArray(p) ? [p[0], p[1]] : [p?.lat, p?.lon])).filter((p) => p.every(Number.isFinite));
+      if (pts.length > 1) tracks.push({ date: d.date, points: pts });
+    }
+  }
+  return { deliveries, events, tracks };
+}
