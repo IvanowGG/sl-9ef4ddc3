@@ -174,3 +174,46 @@ button.small { padding: .2rem .5rem; font-size: .8rem; }
 .confirm-step { background: var(--accent-soft); border-radius: var(--radius); padding: .5rem 1rem; }
 tr.deleted td { color: var(--muted); text-decoration: line-through; }
 tr.deleted td:nth-last-child(3) { text-decoration: none; }
+
+/* v2.3: restaurant icons, order checks, order detail, settlement per restaurant, office hours */
+.bad { color: var(--bad); }
+.rl { display: inline-flex; align-items: center; gap: .45rem; vertical-align: middle; }
+.ri { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; object-fit: cover;
+  background: var(--panel2); box-shadow: 0 0 0 1px var(--line); }
+.ri-letter { color: #fff; font-weight: 700; line-height: 1; }
+.tile.click { cursor: pointer; }
+.tile.click:hover { border-color: var(--accent); }
+.tile.bad b { color: var(--bad); }
+.chk { display: inline-block; padding: .05rem .45rem; border-radius: 99px; font-size: .78rem; font-weight: 700; white-space: nowrap;
+  border: 1px solid currentColor; }
+.chk-ok { color: var(--ok); }
+.chk-warn { color: var(--warn); }
+.chk-error { color: var(--bad); }
+.chk-unknown, .chk-info { color: var(--muted); }
+.audit { list-style: none; margin: 0; padding: 0; }
+.audit li { display: flex; gap: .6rem; align-items: baseline; padding: .3rem .5rem; border-left: 3px solid var(--line); margin: .2rem 0; white-space: normal; }
+.audit .lv { font-size: .72rem; text-transform: uppercase; min-width: 5.5rem; color: var(--muted); }
+.audit .lv-error { border-left-color: var(--bad); }
+.audit .lv-error .lv { color: var(--bad); }
+.audit .lv-warn { border-left-color: var(--warn); }
+.audit .lv-warn .lv { color: var(--warn); }
+.audit .lv-info { border-left-color: var(--muted); }
+tr.odetail > td { background: var(--panel2); white-space: normal; }
+.od { padding: .4rem .2rem; max-width: 1150px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.2rem; align-items: start; }
+.od .kv { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); }
+.od h3 { margin-top: 0; }
+@media (max-width: 820px) { .od, .od .kv { grid-template-columns: 1fr; } }
+.od .kv dd { white-space: normal; }
+.flag { display: inline-block; margin: 0 .35rem .2rem 0; padding: .05rem .45rem; border-radius: 6px; background: var(--accent-soft); font-size: .8rem; }
+.timeline.hist { max-height: 300px; }
+.timeline.hist li { grid-template-columns: 48px 1fr; border-left-color: var(--accent); }
+.st { font-weight: 600; }
+.st-ok { color: var(--ok); }
+.st-warn { color: var(--warn); }
+.st-bad { color: var(--bad); }
+.st-muted { color: var(--muted); }
+.office-line { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .4rem 0; }
+.dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--ok); }
+.dot.off { background: var(--bad); }
+.leaflet-tooltip .rl, .leaflet-popup-content .rl { gap: .35rem; }

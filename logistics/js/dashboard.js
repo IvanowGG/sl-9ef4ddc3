@@ -4,6 +4,10 @@ import { h, card, table, td, money, n1, n0, dateBg, weekday, hm, STATUS } from '
 import { barChart, compareBars } from './charts.js';
 import { mapCard } from './map.js';
 import { handoverState, handoverTop, handoverSection, topVisible } from './handoverUi.js';
+import { restLabel } from './rest.js';
+import * as C from './checks.js';
+import { settleRows } from './settle.js';
+import { officeHours, officeStatus, sofiaMs, sofiaParts } from './office.js';
 
 export const PERIODS = [['day', 'Ден'], ['week', 'Седмица'], ['month', 'Месец'], ['all', 'От началото']];
 
@@ -37,6 +41,10 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
   const pSums = all.filter((x) => A.inRange(x.date, range));
   const t = A.totals(pSums);
   const dt = A.deliveryTimes(pDays);
+  const probs = C.problemOrders(pDays);
+  // "Now" for deadlines and office hours; the demo lives on its fixed "today" at the current time of day.
+  const now = backend?.demo && today ? sofiaMs(today, sofiaParts(Date.now()).min) : Date.now();
+  const oh = officeHours(settingsJson);
   const out = [];
 
   // ---- Office handover / bank deposit: the same total as the app's top card (only with a backend + viewer).
@@ -44,7 +52,8 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
   if (backend && me) {
     const { pref, st } = handoverState(ledger.sorted, settingsJson, handovers);
     const active = ledger.sorted.some((d) => d.status === 'ACTIVE');
-    ho = { st, pref, me, uid, backend, cur, toast, reload, profiles, active, unsupported: handovers === null };
+    ho = { st, pref, me, uid, backend, cur, toast, reload, profiles, active, unsupported: handovers === null,
+      now, office: { ...oh, ...officeStatus(now, oh.openMin, oh.closeMin) } };
     // The driver sees it only off shift (like the app); office / admin always.
     if (handovers !== null && topVisible(st) && (!active || me.id !== uid)) out.push(handoverTop(ho));
   }
@@ -64,11 +73,12 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
     tile('Торби', n0(t.bags)),
     tile('Средно до доставка', dt.taken != null ? `${n1(dt.taken)} мин` : '—', dt.road != null ? `от ресторанта ${n1(dt.road)} мин` : null),
     tile('Дължи на ресторанти', m(t.owed), t.days - t.closed ? `${t.days - t.closed} незатворени дни` : 'всички дни затворени', t.owed > 0 ? 'warn' : ''),
+    problemTile(probs, state, go),
   ));
 
   if (state.p === 'day') {
     const d = pDays[0];
-    out.push(d ? dayDetail(d, ledger.summary(d), s, m) : card('Денят', h('p', { class: 'muted' }, 'Няма смяна в този ден.')));
+    out.push(d ? dayDetail(d, ledger.summary(d), s, m, now) : card('Денят', h('p', { class: 'muted' }, 'Няма смяна в този ден.')));
   } else {
     // ---- Earnings per day
     if (pSums.length) {
@@ -110,7 +120,7 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
       { label: 'Посещения', num: 1 }, { label: 'Чакане ср.', num: 1 }, { label: 'Най-дълго', num: 1 }, { label: 'Приета → тръгнал', num: 1 }],
     rest.map((r) => {
       const w = waits.get(r.id) || {};
-      return h('tr', null, td(r.name), td(r.orders, 1), td(m(r.cash), 1), td(m(r.paidOnline), 1),
+      return h('tr', null, td(restLabel(s.restaurants, r.id)), td(r.orders, 1), td(m(r.cash), 1), td(m(r.paidOnline), 1),
         td(m(r.handed), 1, { title: r.lateRest ? `от тях ${m(r.lateRest)} по-късно` : null }), td(m(r.late), 1), td(m(r.owed), 1, { class: r.owed > 0 ? 'num warn' : 'num' }),
         td(w.visits || '—', 1), td(MIN(w.avgWait), 1), td(w.maxWait == null ? '—' : `${w.maxWait} мин`, 1), td(MIN(w.avgToLeft), 1));
     }), { scroll: true }),
@@ -122,15 +132,17 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
     const byDate = new Map(pDays.map((d) => [d.date, d]));
     out.push(card('Дни', table(
       ['Дата', 'Статус', { label: 'Поръчки', num: 1 }, { label: 'Поръчки €', num: 1 }, { label: 'Км', num: 1 }, { label: 'Гориво', num: 1 }, { label: 'Бакшиши', num: 1 }, { label: 'Нето', num: 1 }, { label: 'Часове', num: 1 },
-        { label: '€/ч', num: 1 }, { label: 'Поръчки/ч', num: 1 }, { label: 'Км/поръчка', num: 1 }, { label: 'Без поръчка', num: 1 }, { label: 'Дължи', num: 1 }],
+        { label: '€/ч', num: 1 }, { label: 'Поръчки/ч', num: 1 }, { label: 'Км/поръчка', num: 1 }, { label: 'Без поръчка', num: 1 }, { label: 'Дължи', num: 1 }, 'Проверки'],
       pSums.filter(A.worked).slice().reverse().map((x) => {
         const ds = A.dayStats(byDate.get(x.date), x);
+        const pd = probs.days.find((p) => p.date === x.date);
         return h('tr', { class: 'click', onclick: () => go({ p: 'day', d: x.date }) },
           td(`${dateBg(x.date)} ${weekday(x.date)}`), td(h('span', { class: `badge ${x.status}` }, STATUS[x.status] || x.status)),
           td(x.orders + (x.bonusOrders ? ` +${x.bonusOrders}` : ''), 1), td(m(x.orderPay), 1), td(n1(x.km), 1), td(m(x.fuel), 1),
           td(x.tips == null ? '—' : m(x.tips), 1), td(m(x.net), 1), td(x.hours == null ? '—' : n1(x.hours), 1),
           td(ds.perHour == null ? '—' : m(ds.perHour), 1), td(n1(ds.ordersPerHour), 1), td(n1(ds.kmPerOrder), 1), td(ds.idleMin == null ? '—' : hm(ds.idleMin / 60), 1),
-          td(x.owed ? m(x.owed) : '', 1, { class: x.owed > 0 ? 'num warn' : 'num' }));
+          td(x.owed ? m(x.owed) : '', 1, { class: x.owed > 0 ? 'num warn' : 'num' }),
+          td(pd ? h('span', { class: `chk chk-${pd.errors ? 'error' : 'warn'}`, title: `${pd.errors} с грешка, ${pd.warns} с предупреждение` }, `${pd.errors ? '✖' : '⚠'} ${pd.count}`) : ''));
       }),
       { empty: 'Няма смени в периода.', scroll: true })));
     const best = A.bestDays(pSums, 5);
@@ -140,7 +152,7 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
 
   // ---- Settlements (отчет)
   const owedNow = A.owedToOffice(ledger.sorted);
-  const owedRows = Object.entries(owedNow).map(([rid, v]) => h('tr', null, td(A.restaurantName(s, rid)), td(m(v), 1)));
+  const owedRows = Object.entries(owedNow).map(([rid, v]) => h('tr', null, td(restLabel(s.restaurants, rid)), td(m(v), 1)));
   const hist = A.settlementHistory(pDays, s);
   out.push(card('Отчети',
     h('h3', null, 'Дължи в момента (всички дни)'),
@@ -148,7 +160,7 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
     h('h3', null, 'История в периода'),
     table(['Кога', 'За ден', 'Къде', 'Ресторант', { label: 'Сума', num: 1 }, 'Бележка'],
       hist.slice(0, 300).map((x) => h('tr', null, td(`${dateBg(A.sofiaDate(x.t))} ${A.fmtTime(x.t)}`), td(dateBg(x.date)),
-        td(x.place + (x.late ? ' (по-късно)' : '')), td(x.restaurant), td(m(x.amount), 1), td(x.note))),
+        td(x.place + (x.late ? ' (по-късно)' : '')), td(x.rid ? restLabel(s.restaurants, x.rid, 22) : x.restaurant), td(m(x.amount), 1), td(x.note))),
       { empty: 'Няма отчети в периода.', scroll: true })));
 
   if (ho) out.push(handoverSection(ho));
@@ -168,10 +180,101 @@ function monthly(sums) {
   return [...m].map(([k, v]) => ({ label: k.slice(5) + '.' + k.slice(2, 4), value: A.r2(v) }));
 }
 
-function dayDetail(d, x, s, m) {
+/** "Проблемни поръчки" tile: click → the checks of the day (day view) or the newest day with problems. */
+function problemTile(probs, state, go) {
+  const el = tile('Проблемни поръчки', n0(probs.count),
+    probs.count ? `${probs.errors} с грешка · ${probs.warns} с предупреждение · ${probs.days.length} ${probs.days.length === 1 ? 'ден' : 'дни'}` : 'няма грешки и предупреждения',
+    probs.count ? (probs.errors ? 'bad click' : 'warn click') : '');
+  if (probs.count) {
+    el.title = state.p === 'day' ? 'Към проверките на деня' : `Към ${dateBg(probs.days[0].date)} (най-новия ден с проблем); дните са отбелязани в таблицата „Дни“`;
+    el.addEventListener('click', () => {
+      if (state.p === 'day') document.getElementById('checks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else go({ p: 'day', d: probs.days[0].date });
+    });
+  }
+  return el;
+}
+
+const LV_CLASS = { error: 'error', warn: 'warn', info: 'info' };
+
+/** "Проверки": the app's own check results for the day (errors first). */
+function checksCard(audit, noOf) {
+  const order = { error: 0, warn: 1, info: 2 };
+  const items = [...audit].sort((a, b) => order[a.lv] - order[b.lv]);
+  const n = (lv) => audit.filter((a) => a.lv === lv).length;
+  return h('div', { class: 'span2', id: 'checks' }, card(`Проверки (${audit.length})`,
+    audit.length ? [
+      h('p', { class: 'small' }, h('span', { class: 'chk chk-error' }, `✖ ${n('error')} грешки`), ' ', h('span', { class: 'chk chk-warn' }, `⚠ ${n('warn')} предупреждения`), ' ', h('span', { class: 'chk chk-info' }, `${n('info')} инфо`)),
+      h('ul', { class: 'audit' }, items.map((a) => h('li', { class: `lv-${LV_CLASS[a.lv]}` },
+        h('span', { class: 'lv' }, C.LEVEL[a.lv]),
+        h('b', null, a.o == null ? 'Денят' : noOf(a.o)),
+        h('span', null, a.m))))]
+      : h('p', { class: 'muted' }, 'Няма резултати от проверките за този ден (по-старите дни ги нямат).')));
+}
+
+/** Every field of one order + its change history. */
+function orderDetail(raw, o, badge, audit, s, m) {
+  const T = A.fmtTime;
+  const chk = Number.isInteger(raw.chk) ? raw.chk : 0;
+  const flags = Array.isArray(raw.flags) ? raw.flags : [];
+  const hist = C.historyRows(raw, s);
+  const dd = (label, v) => (v == null || v === '' ? null : [h('dt', null, label), h('dd', null, v)]);
+  return h('div', { class: 'od' },
+    h('dl', { class: 'kv' },
+      dd('Поръчка', `№${o.no}${o.ext ? ` · Happy № ${o.ext}` : ''}${raw.src === 'AUTO' ? ' · автоматично' : ' · ръчно добавена'}`),
+      dd('Ресторант', restLabel(s.restaurants, raw.r ?? '', 26)),
+      dd('Ресторант – източник', raw.rFrom ? C.R_FROM[raw.rFrom] || raw.rFrom : '—'),
+      dd('Клиент', o.cust || '—'),
+      dd('Адрес', o.addr || '—'),
+      dd('Сума', m(o.amount)),
+      dd('Плащане', `${C.payText(raw.pay)}${raw.payFrom ? ` · ${C.PAY_FROM[raw.payFrom] || raw.payFrom}` : ''}`),
+      dd('Бакшиш', o.tip == null ? '—' : m(o.tip)),
+      dd('Торби', o.bags ?? '—'),
+      dd('Приета', T(o.at)), dd('Тръгнал от ресторанта', T(o.left)), dd('При клиента', T(o.arr)), dd('Доставена', T(o.del)), dd('Тръгнал от клиента', T(raw.dep)),
+      dd('Км до адреса', o.leg == null ? '—' : `${n1(o.leg)} км`),
+      dd('Бележка', raw.note || null),
+      dd('Проверка', h('span', null, h('span', { class: `chk chk-${badge.kind}` }, badge.text), ' ', chk ? `картата е прочетена и съвпада ${chk} ${chk === 1 ? 'път' : 'пъти'}` : 'не е потвърдена от картата на поръчката')),
+      dd('Флагове', flags.length ? h('span', null, flags.map((f) => h('span', { class: 'flag' }, C.flagText(f)))) : 'няма'),
+      audit && audit.items.length ? dd('Бележки от проверката', h('ul', { class: 'audit' }, audit.items.map((a) => h('li', { class: `lv-${LV_CLASS[a.lv]}` }, h('span', { class: 'lv' }, C.LEVEL[a.lv]), h('span', null, a.m))))) : null),
+    h('div', null,
+      h('h3', null, `История на промените (${hist.length})`),
+      hist.length ? h('ol', { class: 'timeline hist' }, hist.map((e) => h('li', null, h('time', null, e.time), h('span', null, e.text))))
+        : h('p', { class: 'muted small' }, 'Няма записана история (по-старите версии на приложението не я пазят).')));
+}
+
+const SETTLE_CLASS = { RESTAURANT: 'ok', OFFICE: 'ok', BANK: 'ok', CLOSED: 'warn', MISSED: 'bad', WAITING: 'muted' };
+
+/** "Отчет по ресторанти" of one day (settle.js). */
+function settleCard(d, s, m, now) {
+  const rows = settleRows(d, s.restaurants, now);
+  if (!rows.length) return null;
+  const T = A.fmtTime;
+  return h('div', { class: 'span2' }, card('Отчет по ресторанти (в брой)', table(
+    ['Ресторант', { label: 'Събрано', num: 1 }, 'Предадено в ресторанта', 'Затворен → към офиса', 'Срок на ресторанта', { label: 'Офис / банка', num: 1 }, { label: 'Остава', num: 1 }, 'Статус'],
+    rows.map((r) => h('tr', null,
+      td(restLabel(s.restaurants, r.restaurant)), td(m(r.cash), 1),
+      td(r.handed ? `${m(r.handed)}${r.handedAt ? ' в ' + T(r.handedAt) : ''}${r.lateRest ? ` (по-късно ${m(r.lateRest)})` : ''}` : '—'),
+      td(r.closedAt ? `затворен в ${T(r.closedAt)} → към офиса` : '—'),
+      td(r.untilText),
+      td(r.office + r.bank ? m(A.r2(r.office + r.bank)) : '—', 1),
+      td(r.owed ? m(r.owed) : '—', 1, { class: r.owed > 0 ? 'num warn' : 'num' }),
+      td(h('span', { class: `st st-${SETTLE_CLASS[r.status]}` }, r.statusText)))),
+    { scroll: true }),
+    h('p', { class: 'muted small' }, 'Всеки ресторант приема парите на шофьора до своя час същия ден (напр. Ян Палах до 23:15, другите до 23:50). ',
+      'Ако ресторантът е затворен или срокът е изпуснат, парите отиват в офиса.')));
+}
+
+function dayDetail(d, x, s, m, now = Date.now()) {
   const tl = A.timeline(d, s);
   const ds = A.dayStats(d, x);
   const ors = A.orderRows(d, s);
+  const audit = C.auditOf(d);
+  const byOrder = C.auditByOrder(d);
+  const rawById = new Map((d.orders || []).map((o) => [String(o.id), o]));
+  const noOf = (id) => {
+    const o = ors.find((r) => String(r.id) === String(id));
+    return o ? `№${o.no}${o.ext ? ` (${o.ext})` : ''}` : `поръчка ${id}`;
+  };
   const park = A.parkingRows(d);
   const T = A.fmtTime;
   const KIND = { shift: 'Смяна', order: 'Поръчка', event: 'Събитие', parking: 'Паркинг', cash: 'Пари' };
@@ -198,14 +301,29 @@ function dayDetail(d, x, s, m) {
     card('Хронология', tl.length ? h('ol', { class: 'timeline' }, tl.map((e) =>
       h('li', { class: `k-${e.kind}` }, h('time', null, A.fmtTime(e.t)), h('span', { class: 'kind' }, KIND[e.kind]), h('b', null, e.label), e.detail ? h('small', null, e.detail) : null)))
       : h('p', { class: 'muted' }, 'Няма записани събития.')),
+    checksCard(audit, noOf),
     h('div', { class: 'span2' }, card(`Поръчки (${ors.length})`, table(
-      ['№', 'Happy №', 'Ресторант', 'Клиент', 'Адрес', 'Плащане', { label: 'Сума', num: 1 }, { label: 'Бакшиш', num: 1 }, { label: 'Торби', num: 1 },
+      ['№', 'Проверка', 'Happy №', 'Ресторант', 'Клиент', 'Адрес', 'Плащане', { label: 'Сума', num: 1 }, { label: 'Бакшиш', num: 1 }, { label: 'Торби', num: 1 },
         'Приета', 'Тръгнал', 'При клиента', 'Доставена', { label: 'Приета→тръгнал', num: 1 }, { label: 'Път', num: 1 }, { label: 'На адреса', num: 1 }, { label: 'Общо', num: 1 }, { label: 'Км', num: 1 }],
-      ors.map((o) => h('tr', null, td(o.no), td(o.ext || '—'), td(o.restaurant), td(o.cust || '—'), td(o.addr || '—'),
+      ors.flatMap((o) => {
+        const raw = rawById.get(String(o.id)) || {};
+        const b = C.orderBadge(raw, byOrder.get(String(o.id)));
+        const detail = h('tr', { class: 'odetail', hidden: true });
+        const row = h('tr', { class: 'click', title: 'Натисни за всички данни на поръчката', 'aria-expanded': 'false', onclick: () => {
+          const show = detail.hidden;
+          if (show && !detail.firstChild) detail.append(h('td', { colspan: 19 }, orderDetail(raw, o, b, byOrder.get(String(o.id)), s, m)));
+          detail.hidden = !show;
+          row.setAttribute('aria-expanded', String(show));
+        } },
+        td(o.no), td(h('span', { class: `chk chk-${b.kind}`, title: b.title }, b.text)), td(o.ext || '—'), td(restLabel(s.restaurants, raw.r ?? o.restaurant, 22)), td(o.cust || '—'), td(o.addr || '—'),
         td(o.pay === 'CASH' ? 'в брой' : 'онлайн'), td(m(o.amount), 1), td(o.tip == null ? '—' : m(o.tip), 1), td(o.bags ?? '—', 1),
-        td(T(o.at)), td(T(o.left)), td(T(o.arr)), td(T(o.del)), td(MIN(o.toLeft), 1), td(MIN(o.road), 1), td(MIN(o.door), 1), td(MIN(o.total), 1), td(n1(o.leg), 1))),
+        td(T(o.at)), td(T(o.left)), td(T(o.arr)), td(T(o.del)), td(MIN(o.toLeft), 1), td(MIN(o.road), 1), td(MIN(o.door), 1), td(MIN(o.total), 1), td(n1(o.leg), 1));
+        return [row, detail];
+      }),
       { empty: 'Няма поръчки.', scroll: true }),
-      h('p', { class: 'muted small' }, '„—“ = приложението не е записало този момент.'))),
+      h('p', { class: 'muted small' }, '„—“ = приложението не е записало този момент. Натисни поръчка за всички данни и историята на промените. ',
+        'Проверка: ✓ ×N – картата на поръчката е прочетена и съвпада N пъти; ⚠ – предупреждение; ✖ – грешка; ? – не е потвърдена от картата.'))),
+    settleCard(d, s, m, now),
     park.length ? card(`Паркинг (${park.length})`, table(['Влезе', 'Излезе', { label: 'Минути', num: 1 }, 'Аларма'],
       park.map((p) => h('tr', null, td(T(p.in)), td(p.out ? T(p.out) : 'още вътре'), td(p.min ?? '—', 1), td(p.alarm ? 'да' : '')))))
       : null,

@@ -59,6 +59,8 @@ const cents = (v) => Math.round(r2(v) * 100);
 // ---------------------------------------------------------------------------------------------------------------
 
 const orders = (d) => (Array.isArray(d.orders) ? d.orders : []);
+/** Happy order number to show ("~…" = made up by the app → not shown). */
+export const extNo = (o) => (o && o.ext && !String(o.ext).startsWith('~') ? String(o.ext) : '');
 const sumOf = (a, f) => a.reduce((s, x) => s + f(x), 0);
 const vals = (o) => (o && typeof o === 'object' ? Object.values(o).map((v) => num(v)) : []);
 
@@ -439,7 +441,7 @@ export function settlementHistory(days, settings) {
   for (const d of days) {
     for (const st of d.settlements || []) {
       out.push({
-        date: d.date, t: num(st.t), restaurant: restaurantName(settings, st.r), amount: r2(num(st.a)),
+        date: d.date, t: num(st.t), rid: st.r || '', restaurant: restaurantName(settings, st.r), amount: r2(num(st.a)),
         place: PLACE[st.p] || 'ресторант', late: !!st.late, note: st.n || '',
       });
     }
@@ -465,7 +467,7 @@ export function timeline(d, settings) {
   add(d.startedAt, 'shift', 'Начало на смяната');
   const os = [...orders(d)].sort((a, b) => num(a.at) - num(b.at));
   os.forEach((o, i) => {
-    const no = `№${i + 1}${o.ext ? ' (' + o.ext + ')' : ''}`;
+    const no = `№${i + 1}${extNo(o) ? ' (' + extNo(o) + ')' : ''}`;
     const rest = restaurantName(settings, o.r);
     const pay = (o.pay || 'CASH') === 'CASH' ? `в брой ${r2(num(o.amt)).toFixed(2)}` : `платена ${r2(num(o.amt)).toFixed(2)}`;
     add(o.at, 'order', `Поръчка ${no} приета`, `${rest} · ${pay}${o.tip ? ' · бакшиш ' + o.tip.toFixed(2) : ''}${o.bags ? ' · торби ' + o.bags : ''}`, { order: o.id });
@@ -500,7 +502,7 @@ export function mapPoints(days) {
       if (Array.isArray(o.dest) && o.dest.length === 2 && o.dest.every(Number.isFinite)) {
         deliveries.push({
           lat: o.dest[0], lon: o.dest[1], date: d.date, t: o.del, at: o.at, label: o.addr || o.cust || '',
-          ext: o.ext || '', cust: o.cust || '', r: o.r || '', pay: o.pay || 'CASH', amt: num(o.amt),
+          ext: extNo(o), cust: o.cust || '', r: o.r || '', pay: o.pay || 'CASH', amt: num(o.amt),
         });
       }
     }
@@ -533,7 +535,7 @@ export function orderRows(d, settings) {
   return [...orders(d)].sort((a, b) => num(a.at) - num(b.at)).map((o, i) => {
     const at = t0(o.at); const left = t0(o.left); const arr = t0(o.arr); const del = t0(o.del);
     return {
-      no: i + 1, id: o.id, ext: o.ext || '', restaurant: restaurantName(settings, o.r), cust: o.cust || '', addr: o.addr || '',
+      no: i + 1, id: o.id, ext: extNo(o), restaurant: restaurantName(settings, o.r), cust: o.cust || '', addr: o.addr || '',
       pay: (o.pay || 'CASH') === 'CASH' ? 'CASH' : 'PAID', amount: r2(num(o.amt)), tip: num(o.tip) > 0 ? r2(o.tip) : null,
       bags: o.bags > 0 ? o.bags | 0 : null, leg: Number.isFinite(o.leg) ? Math.round(o.leg * 10) / 10 : null,
       at, left, arr, del,

@@ -4,6 +4,7 @@
 import * as H from './handover.js';
 import { h, card, table, td, money, dateBg, weekday, fullName } from './dom.js';
 import { fmtTime, sofiaDate } from './agg.js';
+import { officeDeadline } from './office.js';
 
 const c = (v) => Math.round((Number(v) || 0) * 100);
 const parse = (v) => {
@@ -21,6 +22,28 @@ export function handoverState(days, settingsJson, list) {
   const pref = H.settlePrefFrom(settingsJson);
   return { pref, st: H.compute(days, pref, list || []) };
 }
+
+/**
+ * Office hours and the deadline of the oldest due day. ctx.office = officeHours + officeStatus (dashboard), ctx.now.
+ * → null without office data.
+ */
+export function officeInfo(ctx) {
+  const o = ctx.office;
+  if (!o) return null;
+  const oldest = ctx.st.dueDays[0];
+  const dl = oldest ? officeDeadline(oldest.date, o.closeMin, ctx.now) : null;
+  return {
+    hours: o.hours,
+    state: o.open ? `отворен сега, до ${o.closesText}` : `затворен – отваря ${o.nextOpenText}`,
+    open: o.open,
+    deadline: dl ? `срок за ${dateBg(oldest.date)}: ${dl.text}${dl.overdue ? ' – просрочено' : ''}` : '',
+    overdue: !!dl?.overdue,
+  };
+}
+
+const officeLine = (oi) => (oi ? h('p', { class: 'small office-line' },
+  h('span', { class: `dot ${oi.open ? 'on' : 'off'}` }), `Офис: ${oi.hours} · ${oi.state}`,
+  oi.deadline ? h('span', { class: oi.overdue ? 'warn' : '' }, ` · ${oi.deadline}`) : null) : null);
 
 /** Card visible like in the app: something due, or (office) a balance left, or (bank) any history. */
 export function topVisible(st) {
@@ -48,7 +71,8 @@ export function handoverTop(ctx) {
       ? h('button', { class: 'primary', onclick: () => open() }, bank ? 'Внесох…' : 'Отчетох се…')
       : h('span', { class: 'muted small' }, 'Само шофьорът, офисът или администратор може да записва.'));
   const body = h('div', { class: 'ho-body' });
-  wrap.append(...[head, balanceLine, active ? h('p', { class: 'muted small' }, 'Шофьорът е на смяна – отчетът се прави след края ѝ.') : null, body].filter(Boolean));
+  const oi = bank ? null : officeInfo(ctx);
+  wrap.append(...[head, balanceLine, officeLine(oi), active ? h('p', { class: 'muted small' }, 'Шофьорът е на смяна – отчетът се прави след края ѝ.') : null, body].filter(Boolean));
 
   function open() {
     const picked = new Set(st.dueDays.map((d) => d.date));
@@ -147,6 +171,7 @@ export function handoverSection(ctx) {
       await ctx.reload();
     } catch (e) { ctx.toast(e.message, true); save.disabled = false; }
   } }, 'Запиши') : null;
+  const oi = st.mode === 'BANK' ? null : officeInfo(ctx);
   const name = (id) => (id ? fullName(profiles.find((p) => p.id === id)) : '—');
   const rows = [...st.history].reverse().map((r) => {
     const x = r.h;
@@ -169,8 +194,9 @@ export function handoverSection(ctx) {
       h('label', null, 'Отчетено до (вкл.) ', through),
       save,
       h('small', { class: 'muted' }, 'Дни до тази дата не се броят за отчет. Промяната стига до телефона при синхронизация.')),
+    officeLine(oi),
     h('div', { class: 'tiles' },
-      h('div', { class: `tile ${st.toPay > 0 ? 'warn' : ''}` }, h('span', { class: 'tl' }, st.mode === 'BANK' ? 'За внасяне' : 'За предаване'), h('b', null, m(Math.max(0, st.toPay))), h('small', null, `${st.dueDays.length} дни · ${m(st.totalDue)}`)),
+      h('div', { class: `tile ${st.toPay > 0 ? 'warn' : ''}` }, h('span', { class: 'tl' }, st.mode === 'BANK' ? 'За внасяне' : 'За предаване'), h('b', null, m(Math.max(0, st.toPay))), h('small', null, `${st.dueDays.length} дни · ${m(st.totalDue)}`), oi?.deadline ? h('small', { class: oi.overdue ? 'warn' : '' }, oi.deadline) : null),
       h('div', { class: 'tile' }, h('span', { class: 'tl' }, 'Предадено / внесено'), h('b', null, m(st.totalGiven)), h('small', null, `покрити дни за ${m(st.totalCovered)}`)),
       h('div', { class: `tile ${c(st.balance) < 0 ? 'warn' : ''}` }, h('span', { class: 'tl' }, 'Баланс'), h('b', null, m(st.balance)), h('small', null, c(st.balance) > 0 ? 'в полза на шофьора' : c(st.balance) < 0 ? 'недостиг' : 'точно'))),
     table(['Кога', 'Начин', { label: 'Дадено', num: 1 }, { label: 'Върнато', num: 1 }, { label: 'За дни', num: 1 }, { label: 'Баланс', num: 1 }, 'Дни', 'Бележка', 'Записал', ''],

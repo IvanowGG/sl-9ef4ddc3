@@ -11,6 +11,11 @@ const int = (a, b) => a + Math.floor(rnd() * (b - a + 1));
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const r2 = (v) => Math.round(v * 100) / 100;
 const r5 = (v) => Math.round(v * 1e5) / 1e5;
+// A second generator for the v2.3 fields (checks, history, closed restaurants), so the rest stays as before.
+let seed2 = 20261219;
+const rnd2 = () => ((seed2 = (seed2 * 1103515245 + 12345) % 2147483648) / 2147483648);
+const int2 = (a, b) => a + Math.floor(rnd2() * (b - a + 1));
+const pick2 = (a) => a[Math.floor(rnd2() * a.length)];
 
 // Varna defaults (Places.defaultZones / defaultRestaurants in Models.kt).
 function box(id, name, lat, lon, halfM) {
@@ -24,12 +29,14 @@ const zones = [
   box('sevastopol', 'Севастопол', 43.2056, 27.91996, 250),
 ];
 const restaurants = [
-  { id: 'happy_yan_palah', name: 'Happy Ян Палах', zone: 'yan_palah', pos: [43.21995, 27.91396], rad: 70, aliases: ['Ян Палах'] },
-  { id: 'happy_morska', name: 'Happy Морска гара', zone: 'morska_gara', pos: [43.1961, 27.91957], rad: 70, aliases: ['Happy Морска'] },
-  { id: 'buratta', name: 'Buratta Морска гара', zone: 'morska_gara', pos: [43.1952, 27.92], rad: 70, aliases: ['Buratta'] },
-  { id: 'captain_cook', name: 'Captain Cook Морска гара', zone: 'morska_gara', pos: [43.19288, 27.92122], rad: 70, aliases: ['Captain Cook'] },
-  { id: 'happy_sevastopol', name: 'Happy Севастопол', zone: 'sevastopol', pos: [43.2056, 27.91996], rad: 70, aliases: ['Севастопол'] },
+  { id: 'happy_yan_palah', name: 'Happy Ян Палах', zone: 'yan_palah', pos: [43.21995, 27.91396], rad: 70, aliases: ['Ян Палах'], until: 1395, brand: 'happy' },
+  { id: 'happy_morska', name: 'Happy Морска гара', zone: 'morska_gara', pos: [43.1961, 27.91957], rad: 70, aliases: ['Happy Морска'], until: 1430, brand: 'happy' },
+  { id: 'buratta', name: 'Buratta Морска гара', zone: 'morska_gara', pos: [43.1952, 27.92], rad: 70, aliases: ['Buratta'], until: 1430, brand: '' }, // icon guessed from the name
+  { id: 'captain_cook', name: 'Captain Cook Морска гара', zone: 'morska_gara', pos: [43.19288, 27.92122], rad: 70, aliases: ['Captain Cook'], until: 1430, brand: 'captain_cook' },
+  { id: 'happy_sevastopol', name: 'Happy Севастопол', zone: 'sevastopol', pos: [43.2056, 27.91996], rad: 70, aliases: ['Севастопол'] }, // old settings: no until / brand
 ];
+// Only in the settings (no orders): shows the letter icon on the map.
+const extraRestaurants = [{ id: 'pizza_demo', name: 'Пицария Демо', zone: 'sevastopol', pos: [43.2071, 27.9164], rad: 70, aliases: [], until: 1380, brand: '' }];
 
 function settings(startDate) {
   return {
@@ -37,7 +44,8 @@ function settings(startDate) {
     dailyTarget: 60, autoStopEnabled: true, autoStopMin: 1400, trackingMode: 'BALANCED', theme: 'NIGHT',
     monthlyGoal: 1500, carConsumption: 7, fuelPricePerL: 1.35, payLow: 1.33, payHigh: 1.99, tierLimit: 400,
     fuelPayFrom: 1, fuelPayTo: 5, salaryPayFrom: 20, salaryPayTo: 25, minFloat: 25, minFloatPaper: 20, coinRound: 0.1,
-    uiLanguage: 'bg', onboardingDone: true, zones, restaurants,
+    uiLanguage: 'bg', onboardingDone: true, zones, restaurants: [...restaurants, ...extraRestaurants],
+    officeOpenMin: 600, officeDeadlineMin: 1020,
   };
 }
 
@@ -133,6 +141,7 @@ function makeDays(uid, from, to, busy) {
       wallet = endCash;
     }
     if (settlements.length) day.settlements = settlements;
+    if (date >= CHECKS_FROM) addChecks(day, keep, end);
     if (day.orders.some((o) => o.r === 'happy_morska' || o.r === 'buratta') && rnd() < 0.5) {
       day.parking = [{ in: startedAt + 40 * MIN, out: startedAt + int(50, 140) * MIN }];
       if (rnd() < 0.2) day.parking[0].al = true;
@@ -152,6 +161,51 @@ function makeDays(uid, from, to, busy) {
     last.paper = 0; last.coins = 0;
   }
   return days;
+}
+
+// Days from this date carry the v2.3 fields (older days look like the older app: no checks, no history).
+const CHECKS_FROM = '2026-12-01';
+const SRC_FIELDS = { amt: 'screen', pay: 'manual', r: 'manual', addr: 'screen', tip: 'screen', bags: 'manual' };
+
+/** v2.3: chk / payFrom / rFrom / flags / hist on the orders, the day's audit, restClosed. */
+function addChecks(day, keep, end) {
+  const audit = [];
+  let confirmed = 0;
+  for (const o of day.orders) {
+    const chk = rnd2() < 0.78 ? int2(1, 4) : 0;
+    if (chk) { o.chk = chk; confirmed++; }
+    o.payFrom = chk ? (rnd2() < 0.9 ? 'card' : 'screen') : pick2(['offer', 'assumed', 'screen', 'manual']);
+    o.rFrom = chk ? 'card' : pick2(['current', 'redirect', 'screen', 'manual']);
+    const flags = [];
+    if (o.payFrom === 'assumed') { flags.push('pay_assumed'); audit.push({ o: o.id, c: 'pay_assumed', lv: 'warn', m: `плащането е предположено – не е потвърдено от картата на поръчката` }); }
+    const x = rnd2();
+    if (x < 0.04) { flags.push('pay_conflict'); audit.push({ o: o.id, c: 'pay_conflict', lv: 'error', m: `в картата пише ${o.pay === 'CASH' ? 'платена' : 'в брой'}, а е записана ${o.pay === 'CASH' ? 'в брой' : 'платена'}` }); }
+    else if (x < 0.09) { flags.push('eur_bgn_mismatch'); audit.push({ o: o.id, c: 'eur_bgn_mismatch', lv: 'warn', m: `сумата в евро (${o.amt.toFixed(2)}) не отговаря на сумата в лева` }); }
+    else if (x < 0.13) { flags.push('amount_unlabeled'); audit.push({ o: o.id, c: 'amount_unlabeled', lv: 'info', m: `сумата е прочетена без валута – приета за евро` }); }
+    if (flags.length) o.flags = flags;
+    const hist = [{ t: o.at, f: 'created', a: '', b: o.ext, s: 'auto' }];
+    if (rnd2() < 0.3) {
+      const f = pick2(Object.keys(SRC_FIELDS));
+      const before = f === 'amt' ? r2(o.amt - pick2([0.5, 1, 2.3])).toFixed(2) : f === 'pay' ? (o.pay === 'CASH' ? 'PAID' : 'CASH')
+        : f === 'r' ? pick2(restaurants.filter((r) => r.id !== o.r)).id : f === 'tip' ? '' : f === 'bags' ? '1' : 'ул. Неясна';
+      const after = f === 'amt' ? o.amt.toFixed(2) : f === 'pay' ? o.pay : f === 'r' ? o.r : f === 'tip' ? String(o.tip ?? 1) : f === 'bags' ? String(o.bags ?? 2) : o.addr;
+      hist.push({ t: o.at + int2(1, 6) * MIN, f, a: before, b: after, s: SRC_FIELDS[f] });
+    }
+    if (o.del) hist.push({ t: o.del, f: 'del', a: '', b: String(o.del), s: 'gps' });
+    o.hist = hist;
+  }
+  // A few orders typed in by hand: no Happy number (the app gives them a "~" one, not shown).
+  if (day.orders.length > 6 && rnd2() < 0.3) {
+    const o = day.orders[int2(0, day.orders.length - 1)];
+    o.ext = `~${o.id}`;
+    delete o.src;
+    o.payFrom = 'manual'; o.rFrom = 'manual'; delete o.chk;
+    o.hist = [{ t: o.at, f: 'created', a: '', b: '', s: 'manual' }];
+  }
+  audit.push({ o: null, c: 'summary', lv: 'info', m: `Проверени ${day.orders.length} поръчки, ${confirmed} потвърдени от картата си.` });
+  day.audit = audit;
+  // The restaurant whose cash was kept: half the time it was closed already (its cash goes to the office).
+  if (keep && rnd2() < 0.5) day.restClosed = { [keep]: end - int2(20, 90) * MIN };
 }
 
 const FROM = '2026-10-26';

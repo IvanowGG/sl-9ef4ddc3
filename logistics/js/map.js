@@ -1,7 +1,8 @@
 // Leaflet map (vendor/leaflet, global L): zones, restaurants, the GPS route, start/end and delivered orders –
 // the same picture as the day map in the app.
 import { h } from './dom.js';
-import { fmtTime, restaurantName } from './agg.js';
+import { fmtTime } from './agg.js';
+import { restIconHtml } from './rest.js';
 
 const VARNA = [43.2141, 27.9147];
 /** Varna + Golden Sands, Aksakovo, Devnya side, Galata, Kamenar (same box as the app). */
@@ -57,7 +58,7 @@ function draw(box, note, settings, { deliveries, tracks }, opts) {
   for (const r of settings.restaurants) {
     if (!Array.isArray(r.pos)) continue;
     L.circleMarker(r.pos, { radius: 7, color: warn, fillColor: warn, fillOpacity: 0.9, weight: 2 })
-      .bindTooltip(esc(r.name || r.id)).addTo(map);
+      .bindTooltip(restIconHtml(settings.restaurants, r)).addTo(map);
   }
 
   // Route: thick like the app for one day; thinner, see-through lines for a period (last 31 days only).
@@ -82,11 +83,13 @@ function draw(box, note, settings, { deliveries, tracks }, opts) {
   shown.forEach((d, i) => {
     const title = `${d.ext ? '#' + d.ext : 'Поръчка ' + (i + 1)}${d.label ? ' · ' + d.label : ''}`;
     const detail = [
-      d.r ? restaurantName(settings, d.r) : '',
-      d.cust,
-      `${d.pay === 'CASH' ? 'в брой' : 'платена онлайн'}${d.amt ? ' ' + d.amt.toFixed(2) : ''}`,
-      `${d.date}${d.at ? ' · приета ' + fmtTime(d.at) : ''}${d.t ? ' · доставена ' + fmtTime(d.t) : ''}`,
-    ].filter(Boolean).map(esc).join('<br>');
+      d.r ? restIconHtml(settings.restaurants, d.r, 22) : '',
+      ...[
+        d.cust,
+        `${d.pay === 'CASH' ? 'в брой' : 'платена онлайн'}${d.amt ? ' ' + d.amt.toFixed(2) : ''}`,
+        `${d.date}${d.at ? ' · приета ' + fmtTime(d.at) : ''}${d.t ? ' · доставена ' + fmtTime(d.t) : ''}`,
+      ].filter(Boolean).map(esc),
+    ].filter(Boolean).join('<br>');
     const pin = opts.day
       ? L.marker([d.lat, d.lon], { icon: L.divIcon({ className: 'pin-num', html: `<span>${i + 1}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] }) })
       : L.circleMarker([d.lat, d.lon], { radius: 4, color: ok, fillColor: ok, fillOpacity: 0.7, weight: 1 });
