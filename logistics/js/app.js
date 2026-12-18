@@ -111,8 +111,8 @@ function demoBar(me) {
 
 async function driverData(uid) {
   if (!cache.has(uid)) {
-    const [days, settings] = await Promise.all([backend.days(uid), backend.settings(uid)]);
-    cache.set(uid, { days, settings });
+    const [days, settings, handovers] = await Promise.all([backend.days(uid), backend.settings(uid), backend.handovers(uid)]);
+    cache.set(uid, { days, settings, handovers });
   }
   return cache.get(uid);
 }
@@ -135,8 +135,11 @@ async function render() {
           visible.map((p) => h('option', { value: p.id, selected: p.id === uid }, fullName(p) + (p.id === me.id ? ' (аз)' : ''))))) : null;
       const body = h('div');
       clear(main, picker, body);
-      const { days, settings } = await driverData(uid);
-      renderDashboard(body, { days, settingsJson: settings, state: { ...r, u: uid }, go: (c) => go({ view: 'dash', u: uid, ...c }), today: today() });
+      const { days, settings, handovers } = await driverData(uid);
+      renderDashboard(body, {
+        days, settingsJson: settings, handovers, state: { ...r, u: uid }, go: (c) => go({ view: 'dash', u: uid, ...c }), today: today(),
+        me, uid, backend, profiles, toast, reload: async () => { cache.delete(uid); await render(); },
+      });
     }
   } catch (e) {
     console.error(e);

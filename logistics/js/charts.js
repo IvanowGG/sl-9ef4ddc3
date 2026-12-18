@@ -7,14 +7,25 @@ const s = (tag, attrs = {}, text) => {
   return el;
 };
 
-function niceMax(v) {
-  if (v <= 0) return 1;
-  // 4 grid steps of a round size (1, 2, 5 × 10^n) → round axis labels.
-  const raw = v / 4;
-  const p = 10 ** Math.floor(Math.log10(raw));
-  for (const m of [1, 2, 5, 10]) if (m * p >= raw) return 4 * m * p;
-  return 40 * p;
+/**
+ * Round axis: steps of 0.5, 1, 2, 5 × 10^n (never below 0.5), at most `most` steps, top = steps × step.
+ * Labels have one decimal only when the step is 0.5 → never two equal labels (the old 4 fixed steps with
+ * whole-number labels gave "0, 1, 1, 2, 2" for a max of 2.66).
+ */
+export function niceScale(v, most = 5) {
+  const max = Number.isFinite(v) && v > 0 ? v : 0;
+  if (max === 0) return { max: 1, step: 1, ticks: [0, 1], decimals: 0 };
+  const raw = max / most;
+  let step = 0.5;
+  for (let p = 1; step < raw; p *= 10) {
+    step = [1, 2, 5, 10].map((m) => m * p).find((c) => c >= raw) ?? 10 * p;
+  }
+  const n = Math.max(1, Math.ceil(max / step - 1e-9));
+  const ticks = Array.from({ length: n + 1 }, (_, k) => Math.round(k * step * 10) / 10);
+  return { max: ticks[n], step, ticks, decimals: step < 1 ? 1 : 0 };
 }
+
+const axisLabel = (v, decimals) => new Intl.NumberFormat('bg-BG', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(v);
 
 /**
  * Vertical bars. items: [{ label, value, title?, mark? }]. fmt formats axis/tooltip values.
@@ -24,14 +35,15 @@ export function barChart(items, { height = 180, fmt = (v) => String(v), labelEve
   const W = Math.max(640, items.length * 22);
   const H = height;
   const pad = { l: 44, r: 8, t: 10, b: 24 };
-  const max = niceMax(Math.max(0, ...items.map((i) => i.value)));
+  const scale = niceScale(Math.max(0, ...items.map((i) => i.value)));
+  const max = scale.max;
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', role: 'img' });
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
-  for (let k = 0; k <= 4; k++) {
-    const y = pad.t + ih - (ih * k) / 4;
+  for (const v of scale.ticks) {
+    const y = pad.t + ih - (ih * v) / max;
     svg.append(s('line', { x1: pad.l, x2: W - pad.r, y1: y, y2: y, class: 'grid' }));
-    svg.append(s('text', { x: pad.l - 6, y: y + 4, class: 'axis', 'text-anchor': 'end' }, fmt((max * k) / 4)));
+    svg.append(s('text', { x: pad.l - 6, y: y + 4, class: 'axis', 'text-anchor': 'end' }, axisLabel(v, scale.decimals)));
   }
   const bw = iw / Math.max(1, items.length);
   items.forEach((it, i) => {

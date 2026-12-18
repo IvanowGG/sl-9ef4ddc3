@@ -3,6 +3,7 @@ import * as A from './agg.js';
 import { h, card, table, td, money, n1, n0, dateBg, weekday, hm, STATUS } from './dom.js';
 import { barChart, compareBars } from './charts.js';
 import { mapCard } from './map.js';
+import { handoverState, handoverTop, handoverSection, topVisible } from './handoverUi.js';
 
 export const PERIODS = [['day', 'Ден'], ['week', 'Седмица'], ['month', 'Месец'], ['all', 'От началото']];
 
@@ -23,7 +24,9 @@ export function periodBar(state, settings, days, go, today) {
 
 const tile = (label, value, sub, cls = '') => h('div', { class: `tile ${cls}` }, h('span', { class: 'tl' }, label), h('b', null, value), sub ? h('small', null, sub) : null);
 
-export function renderDashboard(root, { days, settingsJson, state, go, today }) {
+const MIN = (v) => (v == null ? '—' : `${n1(v)} мин`);
+
+export function renderDashboard(root, { days, settingsJson, state, go, today, me, uid, backend, handovers, profiles = [], toast = () => {}, reload = async () => {} }) {
   const s = A.settingsFrom(settingsJson);
   const cur = s.currency;
   const m = (v) => money(v, cur);
@@ -35,6 +38,16 @@ export function renderDashboard(root, { days, settingsJson, state, go, today }) 
   const t = A.totals(pSums);
   const dt = A.deliveryTimes(pDays);
   const out = [];
+
+  // ---- Office handover / bank deposit: the same total as the app's top card (only with a backend + viewer).
+  let ho = null;
+  if (backend && me) {
+    const { pref, st } = handoverState(ledger.sorted, settingsJson, handovers);
+    const active = ledger.sorted.some((d) => d.status === 'ACTIVE');
+    ho = { st, pref, me, uid, backend, cur, toast, reload, profiles, active, unsupported: handovers === null };
+    // The driver sees it only off shift (like the app); office / admin always.
+    if (handovers !== null && topVisible(st) && (!active || me.id !== uid)) out.push(handoverTop(ho));
+  }
 
   out.push(periodBar(state, s, days, go, today));
   if (!settingsJson) out.push(h('p', { class: 'muted small' }, 'Няма качени настройки от приложението – използват се стандартните (1,33 / 1,99 €, 400 поръчки, 0,20 €/км).'));
@@ -91,20 +104,34 @@ export function renderDashboard(root, { days, settingsJson, state, go, today }) 
 
   // ---- Restaurants
   const rest = A.byRestaurant(pDays, s);
+  const waits = new Map(A.restaurantTimes(pDays, s).map((r) => [r.id, r]));
   out.push(card('По ресторанти', table(
-    ['Ресторант', { label: 'Поръчки', num: 1 }, { label: 'В брой', num: 1 }, { label: 'Онлайн', num: 1 }, { label: 'Предадено', num: 1 }, { label: 'В офиса', num: 1 }, { label: 'Дължи', num: 1 }],
-    rest.map((r) => h('tr', null, td(r.name), td(r.orders, 1), td(m(r.cash), 1), td(m(r.paidOnline), 1), td(m(r.handed), 1), td(m(r.late), 1), td(m(r.owed), 1, { class: r.owed > 0 ? 'num warn' : 'num' })))),
+    ['Ресторант', { label: 'Поръчки', num: 1 }, { label: 'В брой', num: 1 }, { label: 'Онлайн', num: 1 }, { label: 'В ресторанта', num: 1 }, { label: 'Офис / банка', num: 1 }, { label: 'Дължи', num: 1 },
+      { label: 'Посещения', num: 1 }, { label: 'Чакане ср.', num: 1 }, { label: 'Най-дълго', num: 1 }, { label: 'Приета → тръгнал', num: 1 }],
+    rest.map((r) => {
+      const w = waits.get(r.id) || {};
+      return h('tr', null, td(r.name), td(r.orders, 1), td(m(r.cash), 1), td(m(r.paidOnline), 1),
+        td(m(r.handed), 1, { title: r.lateRest ? `от тях ${m(r.lateRest)} по-късно` : null }), td(m(r.late), 1), td(m(r.owed), 1, { class: r.owed > 0 ? 'num warn' : 'num' }),
+        td(w.visits || '—', 1), td(MIN(w.avgWait), 1), td(w.maxWait == null ? '—' : `${w.maxWait} мин`, 1), td(MIN(w.avgToLeft), 1));
+    }), { scroll: true }),
+    h('p', { class: 'muted small' }, '„В ресторанта“ – предадено там (в смяната и по-късно). Чакането е от влизане до излизане от ресторанта (по GPS на приложението).'),
   ));
 
   // ---- Days list + best days
   if (state.p !== 'day') {
+    const byDate = new Map(pDays.map((d) => [d.date, d]));
     out.push(card('Дни', table(
-      ['Дата', 'Статус', { label: 'Поръчки', num: 1 }, { label: 'Поръчки €', num: 1 }, { label: 'Км', num: 1 }, { label: 'Гориво', num: 1 }, { label: 'Бакшиши', num: 1 }, { label: 'Нето', num: 1 }, { label: 'Часове', num: 1 }, { label: 'Дължи', num: 1 }],
-      pSums.filter(A.worked).slice().reverse().map((x) => h('tr', { class: 'click', onclick: () => go({ p: 'day', d: x.date }) },
-        td(`${dateBg(x.date)} ${weekday(x.date)}`), td(h('span', { class: `badge ${x.status}` }, STATUS[x.status] || x.status)),
-        td(x.orders + (x.bonusOrders ? ` +${x.bonusOrders}` : ''), 1), td(m(x.orderPay), 1), td(n1(x.km), 1), td(m(x.fuel), 1),
-        td(x.tips == null ? '—' : m(x.tips), 1), td(m(x.net), 1), td(x.hours == null ? '—' : n1(x.hours), 1),
-        td(x.owed ? m(x.owed) : '', 1, { class: x.owed > 0 ? 'num warn' : 'num' }))),
+      ['Дата', 'Статус', { label: 'Поръчки', num: 1 }, { label: 'Поръчки €', num: 1 }, { label: 'Км', num: 1 }, { label: 'Гориво', num: 1 }, { label: 'Бакшиши', num: 1 }, { label: 'Нето', num: 1 }, { label: 'Часове', num: 1 },
+        { label: '€/ч', num: 1 }, { label: 'Поръчки/ч', num: 1 }, { label: 'Км/поръчка', num: 1 }, { label: 'Без поръчка', num: 1 }, { label: 'Дължи', num: 1 }],
+      pSums.filter(A.worked).slice().reverse().map((x) => {
+        const ds = A.dayStats(byDate.get(x.date), x);
+        return h('tr', { class: 'click', onclick: () => go({ p: 'day', d: x.date }) },
+          td(`${dateBg(x.date)} ${weekday(x.date)}`), td(h('span', { class: `badge ${x.status}` }, STATUS[x.status] || x.status)),
+          td(x.orders + (x.bonusOrders ? ` +${x.bonusOrders}` : ''), 1), td(m(x.orderPay), 1), td(n1(x.km), 1), td(m(x.fuel), 1),
+          td(x.tips == null ? '—' : m(x.tips), 1), td(m(x.net), 1), td(x.hours == null ? '—' : n1(x.hours), 1),
+          td(ds.perHour == null ? '—' : m(ds.perHour), 1), td(n1(ds.ordersPerHour), 1), td(n1(ds.kmPerOrder), 1), td(ds.idleMin == null ? '—' : hm(ds.idleMin / 60), 1),
+          td(x.owed ? m(x.owed) : '', 1, { class: x.owed > 0 ? 'num warn' : 'num' }));
+      }),
       { empty: 'Няма смени в периода.', scroll: true })));
     const best = A.bestDays(pSums, 5);
     if (best.length) out.push(card('Най-добри дни', h('ol', { class: 'best' }, best.map((x) =>
@@ -120,9 +147,11 @@ export function renderDashboard(root, { days, settingsJson, state, go, today }) 
     table(['Ресторант', { label: 'Сума', num: 1 }], owedRows, { empty: 'Нищо – всичко е предадено.' }),
     h('h3', null, 'История в периода'),
     table(['Кога', 'За ден', 'Къде', 'Ресторант', { label: 'Сума', num: 1 }, 'Бележка'],
-      hist.slice(0, 300).map((x) => h('tr', null, td(`${dateBg(new Date(x.t).toISOString().slice(0, 10))} ${A.fmtTime(x.t)}`), td(dateBg(x.date)),
+      hist.slice(0, 300).map((x) => h('tr', null, td(`${dateBg(A.sofiaDate(x.t))} ${A.fmtTime(x.t)}`), td(dateBg(x.date)),
         td(x.place + (x.late ? ' (по-късно)' : '')), td(x.restaurant), td(m(x.amount), 1), td(x.note))),
       { empty: 'Няма отчети в периода.', scroll: true })));
+
+  if (ho) out.push(handoverSection(ho));
 
   // ---- Map
   out.push(card('Карта', mapCard(s, A.mapPoints(pDays))));
@@ -141,6 +170,10 @@ function monthly(sums) {
 
 function dayDetail(d, x, s, m) {
   const tl = A.timeline(d, s);
+  const ds = A.dayStats(d, x);
+  const ors = A.orderRows(d, s);
+  const park = A.parkingRows(d);
+  const T = A.fmtTime;
   const KIND = { shift: 'Смяна', order: 'Поръчка', event: 'Събитие', parking: 'Паркинг', cash: 'Пари' };
   return h('div', { class: 'grid2' },
     card(`Ден ${dateBg(d.date)} (${weekday(d.date)})`,
@@ -154,6 +187,10 @@ function dayDetail(d, x, s, m) {
         h('dt', null, 'Разходи'), h('dd', null, m(x.spent), (d.expenses || []).length ? ` (${d.expenses.map((e) => e.label).join(', ')})` : ''),
         h('dt', null, 'Бакшиши'), h('dd', null, `${x.tips == null ? '—' : m(x.tips)} в брой · ${m(x.onlineTips)} онлайн`),
         h('dt', null, 'Нето'), h('dd', null, h('b', null, m(x.net))),
+        h('dt', null, 'Активни часове'), h('dd', null, hm(ds.hours)),
+        h('dt', null, 'На час'), h('dd', null, `${ds.perHour == null ? '—' : m(ds.perHour)} · ${n1(ds.ordersPerHour)} поръчки/ч`),
+        h('dt', null, 'Км на поръчка'), h('dd', null, ds.kmPerOrder == null ? '—' : `${n1(ds.kmPerOrder)} км`),
+        h('dt', null, 'С поръчка / без'), h('dd', null, `${ds.busyMin == null ? '—' : hm(ds.busyMin / 60)} / ${ds.idleMin == null ? '—' : hm(ds.idleMin / 60)}`, ds.avgGapMin != null ? ` (средно ${n1(ds.avgGapMin)} мин между доставка и следваща поръчка)` : ''),
         h('dt', null, 'Дължи'), h('dd', { class: x.owed > 0 ? 'warn' : '' }, m(x.owed)),
         d.note ? [h('dt', null, 'Бележка'), h('dd', null, d.note)] : null,
         d.closeReason ? [h('dt', null, 'Затворен без броене'), h('dd', null, d.closeReason)] : null,
@@ -161,6 +198,17 @@ function dayDetail(d, x, s, m) {
     card('Хронология', tl.length ? h('ol', { class: 'timeline' }, tl.map((e) =>
       h('li', { class: `k-${e.kind}` }, h('time', null, A.fmtTime(e.t)), h('span', { class: 'kind' }, KIND[e.kind]), h('b', null, e.label), e.detail ? h('small', null, e.detail) : null)))
       : h('p', { class: 'muted' }, 'Няма записани събития.')),
+    h('div', { class: 'span2' }, card(`Поръчки (${ors.length})`, table(
+      ['№', 'Happy №', 'Ресторант', 'Клиент', 'Адрес', 'Плащане', { label: 'Сума', num: 1 }, { label: 'Бакшиш', num: 1 }, { label: 'Торби', num: 1 },
+        'Приета', 'Тръгнал', 'При клиента', 'Доставена', { label: 'Приета→тръгнал', num: 1 }, { label: 'Път', num: 1 }, { label: 'На адреса', num: 1 }, { label: 'Общо', num: 1 }, { label: 'Км', num: 1 }],
+      ors.map((o) => h('tr', null, td(o.no), td(o.ext || '—'), td(o.restaurant), td(o.cust || '—'), td(o.addr || '—'),
+        td(o.pay === 'CASH' ? 'в брой' : 'онлайн'), td(m(o.amount), 1), td(o.tip == null ? '—' : m(o.tip), 1), td(o.bags ?? '—', 1),
+        td(T(o.at)), td(T(o.left)), td(T(o.arr)), td(T(o.del)), td(MIN(o.toLeft), 1), td(MIN(o.road), 1), td(MIN(o.door), 1), td(MIN(o.total), 1), td(n1(o.leg), 1))),
+      { empty: 'Няма поръчки.', scroll: true }),
+      h('p', { class: 'muted small' }, '„—“ = приложението не е записало този момент.'))),
+    park.length ? card(`Паркинг (${park.length})`, table(['Влезе', 'Излезе', { label: 'Минути', num: 1 }, 'Аларма'],
+      park.map((p) => h('tr', null, td(T(p.in)), td(p.out ? T(p.out) : 'още вътре'), td(p.min ?? '—', 1), td(p.alarm ? 'да' : '')))))
+      : null,
     h('div', { class: 'span2' }, card('Карта на деня – маршрут и поръчки', mapCard(s, A.mapPoints([d]), { day: true }))),
   );
 }

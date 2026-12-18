@@ -32,7 +32,11 @@ export const n0 = (v) => (v == null ? '—' : nf0.format(v));
 export const dateBg = (iso) => (iso ? `${+iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : '—');
 const WD = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 export const weekday = (iso) => WD[new Date(iso + 'T00:00:00Z').getUTCDay()];
-export const hm = (hours) => (hours == null ? '—' : `${Math.floor(hours)} ч ${String(Math.round((hours % 1) * 60)).padStart(2, '0')} мин`);
+export const hm = (hours) => {
+  if (hours == null || !Number.isFinite(hours)) return '—';
+  const m = Math.round(hours * 60); // 1,999 ч → "2 ч 00 мин", not "1 ч 60 мин"
+  return `${Math.floor(m / 60)} ч ${String(m % 60).padStart(2, '0')} мин`;
+};
 
 export const ROLE = { admin: 'Администратор', office: 'Офис', lead: 'Бригадир', driver: 'Шофьор' };
 export const STATUS = { ACTIVE: 'на смяна', AWAITING: 'чака отчет', DONE: 'затворен' };

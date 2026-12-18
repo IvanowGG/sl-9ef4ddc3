@@ -153,3 +153,24 @@ tr.total td { font-weight: 700; border-top: 2px solid var(--line); }
   background: var(--ok, #2fa36b); color: #fff; font: 700 12px/1 system-ui, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px #0006; }
 .span2 { grid-column: 1 / -1; }
 .map { position: relative; z-index: 0; }
+
+/* Office handover / bank deposit */
+.ho-top { border: 2px solid var(--warn); position: sticky; top: 3.4rem; z-index: 900; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+.ho-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.ho-head > div { display: flex; flex-direction: column; gap: .1rem; }
+.ho-head .tl { color: var(--muted); font-size: .85rem; }
+.ho-sum { font-size: 1.8rem; font-variant-numeric: tabular-nums; color: var(--warn); }
+.ho-head small { color: var(--muted); }
+.ho-step { border-top: 1px solid var(--line); margin-top: .75rem; padding-top: .25rem; }
+.ho-day { display: flex; align-items: baseline; gap: .3rem; margin: .3rem 0; }
+.ho-inputs, .ho-pref { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .6rem 0; }
+.ho-inputs label, .ho-pref label { display: inline-flex; align-items: center; gap: .4rem; }
+.ho-inputs label.grow { flex: 1; min-width: 220px; }
+.ho-inputs label.grow input { flex: 1; }
+input.money { width: 7.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+button.primary { padding: .55rem 1rem; }
+button.confirm { background: var(--ok); border-color: var(--ok); padding: .7rem 1.2rem; font-size: 1rem; }
+button.small { padding: .2rem .5rem; font-size: .8rem; }
+.confirm-step { background: var(--accent-soft); border-radius: var(--radius); padding: .5rem 1rem; }
+tr.deleted td { color: var(--muted); text-decoration: line-through; }
+tr.deleted td:nth-last-child(3) { text-decoration: none; }

@@ -1,0 +1,671 @@
+{
+ "note": "Shared cases for Handovers.compute (app/src/main/java/com/shiftledger/app/data/Handover.kt) and logistics/js/handover.js. Both test suites read this file. Regenerate: python logistics/test-vectors/gen.py",
+ "cases": [
+  {
+   "name": "owner: baseline 14.12, day 15 partly settled at Севастопол, day 17 due, settled / active days left out",
+   "settings": {
+    "settleMode": "OFFICE",
+    "settledThrough": "2026-12-14"
+   },
+   "days": [
+    {
+     "date": "2026-12-10",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 1,
+       "r": "happy_morska",
+       "at": 1,
+       "amt": 30,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-12-15",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 2,
+       "r": "happy_sevastopol",
+       "at": 1,
+       "amt": 80,
+       "pay": "CASH"
+      },
+      {
+       "id": 3,
+       "r": "happy_morska",
+       "at": 1,
+       "amt": 40,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false,
+     "settlements": [
+      {
+       "id": 1,
+       "t": 1765900000000,
+       "r": "happy_sevastopol",
+       "a": 80,
+       "p": "RESTAURANT",
+       "late": true,
+       "n": ""
+      }
+     ]
+    },
+    {
+     "date": "2026-12-16",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 4,
+       "r": "buratta",
+       "at": 1,
+       "amt": 20,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": true
+    },
+    {
+     "date": "2026-12-17",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 5,
+       "r": "buratta",
+       "at": 1,
+       "amt": 25.5,
+       "pay": "CASH"
+      },
+      {
+       "id": 6,
+       "r": "happy_morska",
+       "at": 1,
+       "amt": 30,
+       "pay": "CASH"
+      },
+      {
+       "id": 7,
+       "r": "buratta",
+       "at": 1,
+       "amt": 99,
+       "pay": "PAID"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-12-18",
+     "status": "ACTIVE",
+     "orders": [
+      {
+       "id": 8,
+       "r": "buratta",
+       "at": 1,
+       "amt": 10,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": false,
+     "settled": false
+    }
+   ],
+   "handovers": [],
+   "expect": {
+    "dueDays": [
+     {
+      "date": "2026-12-15",
+      "amount": 40
+     },
+     {
+      "date": "2026-12-17",
+      "amount": 55.5
+     }
+    ],
+    "totalDue": 95.5,
+    "balance": 0,
+    "toPay": 95.5,
+    "totalGiven": 0,
+    "totalCovered": 0,
+    "history": []
+   }
+  },
+  {
+   "name": "office handover with change covers its days",
+   "settings": {
+    "settleMode": "OFFICE",
+    "settledThrough": ""
+   },
+   "days": [
+    {
+     "date": "2026-12-15",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 3,
+       "r": "happy_morska",
+       "at": 1,
+       "amt": 40,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-12-17",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 5,
+       "r": "buratta",
+       "at": 1,
+       "amt": 55.5,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    }
+   ],
+   "handovers": [
+    {
+     "id": "h1",
+     "at": 1766000000000,
+     "method": "OFFICE",
+     "given": 100,
+     "change": 4.5,
+     "days": [
+      "2026-12-15",
+      "2026-12-17"
+     ],
+     "due": 95.5
+    }
+   ],
+   "expect": {
+    "dueDays": [],
+    "totalDue": 0,
+    "balance": 0,
+    "toPay": 0,
+    "totalGiven": 95.5,
+    "totalCovered": 95.5,
+    "history": [
+     {
+      "id": "h1",
+      "balanceAfter": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "bank: due 201, deposited 210 -> +9 credit; next day due 350 -> 341 to deposit",
+   "settings": {
+    "settleMode": "BANK",
+    "settledThrough": ""
+   },
+   "days": [
+    {
+     "date": "2026-12-01",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 1,
+       "r": "a",
+       "at": 1,
+       "amt": 201,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-12-02",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 2,
+       "r": "a",
+       "at": 1,
+       "amt": 350,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    }
+   ],
+   "handovers": [
+    {
+     "id": "h1",
+     "at": 1000,
+     "method": "BANK",
+     "given": 210,
+     "change": 0,
+     "days": [
+      "2026-12-01"
+     ],
+     "due": 201
+    }
+   ],
+   "expect": {
+    "dueDays": [
+     {
+      "date": "2026-12-02",
+      "amount": 350
+     }
+    ],
+    "totalDue": 350,
+    "balance": 9,
+    "toPay": 341,
+    "totalGiven": 210,
+    "totalCovered": 201,
+    "history": [
+     {
+      "id": "h1",
+      "balanceAfter": 9
+     }
+    ]
+   }
+  },
+  {
+   "name": "bank: deposited less -> negative balance added to the next",
+   "settings": {
+    "settleMode": "BANK",
+    "settledThrough": ""
+   },
+   "days": [
+    {
+     "date": "2026-12-01",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 1,
+       "r": "a",
+       "at": 1,
+       "amt": 201,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-12-02",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 2,
+       "r": "a",
+       "at": 1,
+       "amt": 350,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-12-03",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 3,
+       "r": "a",
+       "at": 1,
+       "amt": 100,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    }
+   ],
+   "handovers": [
+    {
+     "id": "h2",
+     "at": 2000,
+     "method": "BANK",
+     "given": 300,
+     "change": 0,
+     "days": [
+      "2026-12-02"
+     ],
+     "due": 350
+    },
+    {
+     "id": "h1",
+     "at": 1000,
+     "method": "BANK",
+     "given": 210,
+     "change": 0,
+     "days": [
+      "2026-12-01"
+     ],
+     "due": 201
+    }
+   ],
+   "expect": {
+    "dueDays": [
+     {
+      "date": "2026-12-03",
+      "amount": 100
+     }
+    ],
+    "totalDue": 100,
+    "balance": -41,
+    "toPay": 141,
+    "totalGiven": 510,
+    "totalCovered": 551,
+    "history": [
+     {
+      "id": "h1",
+      "balanceAfter": 9
+     },
+     {
+      "id": "h2",
+      "balanceAfter": -41
+     }
+    ]
+   }
+  },
+  {
+   "name": "deleted handover moves nothing and its day is due again",
+   "settings": {
+    "settleMode": "OFFICE",
+    "settledThrough": ""
+   },
+   "days": [
+    {
+     "date": "2026-12-01",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 1,
+       "r": "a",
+       "at": 1,
+       "amt": 201,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    }
+   ],
+   "handovers": [
+    {
+     "id": "h1",
+     "at": 1000,
+     "method": "OFFICE",
+     "given": 210,
+     "change": 0,
+     "days": [
+      "2026-12-01"
+     ],
+     "due": 201,
+     "deleted": true
+    }
+   ],
+   "expect": {
+    "dueDays": [
+     {
+      "date": "2026-12-01",
+      "amount": 201
+     }
+    ],
+    "totalDue": 201,
+    "balance": 0,
+    "toPay": 201,
+    "totalGiven": 0,
+    "totalCovered": 0,
+    "history": [
+     {
+      "id": "h1",
+      "balanceAfter": 0
+     }
+    ]
+   }
+  },
+  {
+   "name": "cents are exact; declared amounts of a day closed without the count win",
+   "settings": {
+    "settleMode": "OFFICE",
+    "settledThrough": ""
+   },
+   "days": [
+    {
+     "date": "2026-11-01",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 1,
+       "r": "a",
+       "at": 1,
+       "amt": 0.1,
+       "pay": "CASH"
+      },
+      {
+       "id": 2,
+       "r": "b",
+       "at": 1,
+       "amt": 0.2,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-11-02",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 3,
+       "r": "a",
+       "at": 1,
+       "amt": 19.99,
+       "pay": "CASH"
+      },
+      {
+       "id": 4,
+       "r": "a",
+       "at": 1,
+       "amt": 0.01,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": true,
+     "settled": false
+    },
+    {
+     "date": "2026-11-03",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 5,
+       "r": "a",
+       "at": 1,
+       "amt": 50,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": false,
+     "settled": false,
+     "closedNoCount": true,
+     "declaredOwed": {
+      "a": 12.34
+     }
+    }
+   ],
+   "handovers": [],
+   "expect": {
+    "dueDays": [
+     {
+      "date": "2026-11-01",
+      "amount": 0.3
+     },
+     {
+      "date": "2026-11-02",
+      "amount": 20
+     },
+     {
+      "date": "2026-11-03",
+      "amount": 12.34
+     }
+    ],
+    "totalDue": 32.64,
+    "balance": 0,
+    "toPay": 32.64,
+    "totalGiven": 0,
+    "totalCovered": 0,
+    "history": []
+   }
+  },
+  {
+   "name": "same time: ordered by id; deposit without days only builds credit",
+   "settings": {
+    "settleMode": "BANK",
+    "settledThrough": ""
+   },
+   "days": [],
+   "handovers": [
+    {
+     "id": "h-b",
+     "at": 5000,
+     "method": "BANK",
+     "given": 50,
+     "change": 0,
+     "days": [],
+     "due": 0
+    },
+    {
+     "id": "h-a",
+     "at": 5000,
+     "method": "BANK",
+     "given": 0,
+     "change": 0,
+     "days": [
+      "2026-11-01"
+     ],
+     "due": 20
+    }
+   ],
+   "expect": {
+    "dueDays": [],
+    "totalDue": 0,
+    "balance": 30,
+    "toPay": -30,
+    "totalGiven": 50,
+    "totalCovered": 20,
+    "history": [
+     {
+      "id": "h-a",
+      "balanceAfter": -20
+     },
+     {
+      "id": "h-b",
+      "balanceAfter": 30
+     }
+    ]
+   }
+  },
+  {
+   "name": "awaiting day (not counted yet) is not due; restaurant mode still lists closed unsettled days",
+   "settings": {
+    "settleMode": "RESTAURANT",
+    "settledThrough": ""
+   },
+   "days": [
+    {
+     "date": "2026-12-05",
+     "status": "AWAITING",
+     "orders": [
+      {
+       "id": 1,
+       "r": "a",
+       "at": 1,
+       "amt": 15,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {},
+     "cashCounted": false,
+     "settled": false
+    },
+    {
+     "date": "2026-12-04",
+     "status": "DONE",
+     "orders": [
+      {
+       "id": 2,
+       "r": "a",
+       "at": 1,
+       "amt": 12.5,
+       "pay": "CASH"
+      }
+     ],
+     "events": [],
+     "handedOver": {
+      "a": 2.5
+     },
+     "cashCounted": true,
+     "settled": false
+    }
+   ],
+   "handovers": [],
+   "expect": {
+    "dueDays": [
+     {
+      "date": "2026-12-04",
+      "amount": 10
+     }
+    ],
+    "totalDue": 10,
+    "balance": 0,
+    "toPay": 10,
+    "totalGiven": 0,
+    "totalCovered": 0,
+    "history": []
+   }
+  }
+ ]
+}

@@ -357,11 +357,14 @@ export const bestDays = (sums, n = 5) => sums.filter(worked).sort((a, b) => b.ne
 
 export const restaurantName = (settings, id) => settings.restaurants.find((r) => r.id === id)?.name || id || '—';
 
-/** Per restaurant: orders, cash collected, handed over (in shift + late), still owed. */
+/**
+ * Per restaurant: orders, cash collected, handed at the restaurant (in the shift + later, lateRest = the later part),
+ * late = settled at the office / bank, still owed.
+ */
 export function byRestaurant(days, settings) {
   const m = new Map();
   const row = (rid) => {
-    if (!m.has(rid)) m.set(rid, { id: rid, name: restaurantName(settings, rid), orders: 0, cash: 0, paidOnline: 0, handed: 0, late: 0, owed: 0 });
+    if (!m.has(rid)) m.set(rid, { id: rid, name: restaurantName(settings, rid), orders: 0, cash: 0, paidOnline: 0, handed: 0, lateRest: 0, late: 0, owed: 0 });
     return m.get(rid);
   };
   for (const d of days) {
@@ -371,10 +374,14 @@ export function byRestaurant(days, settings) {
       if ((o.pay || 'CASH') === 'CASH') r.cash += num(o.amt); else r.paidOnline += num(o.amt);
     }
     for (const [rid, v] of Object.entries(d.handedOver || {})) row(rid).handed += num(v);
-    for (const st of d.settlements || []) if (st.late) row(st.r).late += num(st.a);
+    // Late settlements: at the restaurant later (e.g. the next day) vs at the office / bank — not the same column.
+    for (const st of d.settlements || []) {
+      if (!st.late) continue;
+      if (st.p === 'RESTAURANT') row(st.r).lateRest += num(st.a); else row(st.r).late += num(st.a);
+    }
     for (const [rid, v] of Object.entries(owedBy(d))) row(rid).owed += v;
   }
-  return [...m.values()].map((r) => ({ ...r, cash: r2(r.cash), paidOnline: r2(r.paidOnline), handed: r2(r.handed), late: r2(r.late), owed: r2(r.owed) }))
+  return [...m.values()].map((r) => ({ ...r, cash: r2(r.cash), paidOnline: r2(r.paidOnline), handed: r2(r.handed + r.lateRest), lateRest: r2(r.lateRest), late: r2(r.late), owed: r2(r.owed) }))
     .sort((a, b) => b.orders - a.orders || b.cash - a.cash);
 }
 
@@ -419,6 +426,13 @@ export function deliveryTimes(days) {
   return { taken: avg(acc.taken), road: avg(acc.road), door: avg(acc.door), n: acc.taken.length };
 }
 
+export const PLACE = Object.freeze({ RESTAURANT: 'ресторант', OFFICE: 'офис', BANK: 'банка' });
+const PLACE_TL = { RESTAURANT: 'Отчет в ресторанта', OFFICE: 'Отчет в офиса', BANK: 'Внесено в банка' };
+
+/** Calendar date (yyyy-mm-dd) of an instant in Sofia. */
+const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+export const sofiaDate = (ms) => (Number.isFinite(ms) && ms > 0 ? dateFmt.format(new Date(ms)) : '');
+
 /** Every handover ("отчет") in the days, newest first. */
 export function settlementHistory(days, settings) {
   const out = [];
@@ -426,7 +440,7 @@ export function settlementHistory(days, settings) {
     for (const st of d.settlements || []) {
       out.push({
         date: d.date, t: num(st.t), restaurant: restaurantName(settings, st.r), amount: r2(num(st.a)),
-        place: st.p === 'OFFICE' ? 'офис' : 'ресторант', late: !!st.late, note: st.n || '',
+        place: PLACE[st.p] || 'ресторант', late: !!st.late, note: st.n || '',
       });
     }
   }
@@ -470,7 +484,7 @@ export function timeline(d, settings) {
     if (p.out) add(p.out, 'parking', 'Паркинг: излезе', `${Math.round((p.out - p.in) / 60000)} мин`);
   }
   for (const st of d.settlements || []) {
-    add(st.t, 'cash', st.p === 'OFFICE' ? 'Отчет в офиса' : 'Отчет в ресторанта', `${restaurantName(settings, st.r)} · ${r2(num(st.a)).toFixed(2)}${st.late ? ' · късно' : ''}`);
+    add(st.t, 'cash', PLACE_TL[st.p] || PLACE_TL.RESTAURANT, `${restaurantName(settings, st.r)} · ${r2(num(st.a)).toFixed(2)}${st.late ? ' · късно' : ''}`);
   }
   add(d.endedAt, 'shift', d.autoStopped ? 'Край на смяната (автоматично)' : 'Край на смяната');
   return t.sort((a, b) => a.t - b.t);
@@ -505,4 +519,96 @@ export function mapPoints(days) {
     }
   }
   return { deliveries, events, tracks };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Day detail: orders table, stats, parking, restaurant waits (only fields the day JSON has; null = unknown → "—")
+// ---------------------------------------------------------------------------------------------------------------
+
+const t0 = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+const mins = (a, b) => (a != null && b != null && b >= a ? Math.round(((b - a) / 60000) * 10) / 10 : null);
+
+/** One row per order, in the order taken: times, and the minutes between them. */
+export function orderRows(d, settings) {
+  return [...orders(d)].sort((a, b) => num(a.at) - num(b.at)).map((o, i) => {
+    const at = t0(o.at); const left = t0(o.left); const arr = t0(o.arr); const del = t0(o.del);
+    return {
+      no: i + 1, id: o.id, ext: o.ext || '', restaurant: restaurantName(settings, o.r), cust: o.cust || '', addr: o.addr || '',
+      pay: (o.pay || 'CASH') === 'CASH' ? 'CASH' : 'PAID', amount: r2(num(o.amt)), tip: num(o.tip) > 0 ? r2(o.tip) : null,
+      bags: o.bags > 0 ? o.bags | 0 : null, leg: Number.isFinite(o.leg) ? Math.round(o.leg * 10) / 10 : null,
+      at, left, arr, del,
+      toLeft: mins(at, left), road: mins(left, arr), door: mins(arr, del), total: mins(at, del),
+    };
+  });
+}
+
+/** Merged [from, to] intervals in which an order was in hand (taken → delivered). */
+function busy(d) {
+  const iv = orders(d).map((o) => [t0(o.at), t0(o.del)]).filter(([a, b]) => a != null && b != null && b > a).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const [a, b] of iv) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+
+/**
+ * Stats of a day from its summary x (Ledger.summary): active hours, €/h, orders/h, km/order,
+ * minutes with an order in hand and without one (idle = active time − busy time; needs start/end and delivered times),
+ * and the average gap between one delivery and the next order.
+ */
+export function dayStats(d, x) {
+  const hrs = x.hours;
+  const n = x.orders + x.bonusOrders;
+  const b = busy(d);
+  const busyMin = b.length ? Math.round(b.reduce((s, [a, c]) => s + (c - a), 0) / 60000) : null;
+  const idleMin = hrs != null && busyMin != null ? Math.max(0, Math.round(hrs * 60 - busyMin)) : null;
+  const gaps = [];
+  for (let i = 1; i < b.length; i++) gaps.push((b[i][0] - b[i - 1][1]) / 60000);
+  return {
+    date: d.date, hours: hrs,
+    perHour: hrs != null && hrs >= 0.1 ? r2(x.net / hrs) : null,
+    ordersPerHour: hrs != null && hrs >= 0.1 ? Math.round((n / hrs) * 10) / 10 : null,
+    kmPerOrder: x.orders > 0 && x.km > 0 ? Math.round((x.km / x.orders) * 10) / 10 : null,
+    busyMin, idleMin,
+    avgGapMin: gaps.length ? Math.round((gaps.reduce((s, g) => s + g, 0) / gaps.length) * 10) / 10 : null,
+  };
+}
+
+/** Parking stays of the day: in, out, minutes, alarm. */
+export function parkingRows(d) {
+  return (Array.isArray(d.parking) ? d.parking : []).filter((p) => t0(p.in) != null).sort((a, b) => a.in - b.in)
+    .map((p) => ({ in: p.in, out: t0(p.out), min: p.out ? Math.round((p.out - p.in) / 60000) : null, alarm: !!p.al }));
+}
+
+/**
+ * Per restaurant: visits (arrived → left, from the app's events) with the average wait there, and the average
+ * minutes from taking an order to leaving the restaurant with it.
+ */
+export function restaurantTimes(days, settings) {
+  const m = new Map();
+  const row = (rid) => {
+    if (!m.has(rid)) m.set(rid, { id: rid, name: restaurantName(settings, rid), waits: [], toLeft: [] });
+    return m.get(rid);
+  };
+  for (const d of days) {
+    const ev = [...(d.events || [])].filter((e) => t0(e.t) != null).sort((a, b) => a.t - b.t);
+    const open = new Map();
+    for (const e of ev) {
+      if (e.ty === 'ARRIVE_RESTAURANT' && e.r) open.set(e.r, e.t);
+      else if (e.ty === 'LEAVE_RESTAURANT' && e.r && open.has(e.r)) {
+        const w = (e.t - open.get(e.r)) / 60000;
+        if (w >= 0 && w < 240) row(e.r).waits.push(w);
+        open.delete(e.r);
+      }
+    }
+    for (const o of orders(d)) {
+      const v = mins(t0(o.at), t0(o.left));
+      if (v != null && v < 240) row(o.r).toLeft.push(v);
+    }
+  }
+  const avg = (a) => (a.length ? Math.round((a.reduce((s, x) => s + x, 0) / a.length) * 10) / 10 : null);
+  return [...m.values()].map((r) => ({ id: r.id, name: r.name, visits: r.waits.length, avgWait: avg(r.waits), maxWait: r.waits.length ? Math.round(Math.max(...r.waits)) : null, avgToLeft: avg(r.toLeft) }))
+    .sort((a, b) => b.visits - a.visits || (b.avgWait ?? 0) - (a.avgWait ?? 0));
 }

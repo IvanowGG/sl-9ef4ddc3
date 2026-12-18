@@ -154,7 +154,11 @@ test('demo fixture: every closed day gives back the tips it was generated with (
     for (const x of sums) {
       if (x.status !== 'DONE') { assert.equal(x.tips, null); continue; }
       assert.ok(x.tips >= -0.001 && x.tips <= 14.001, `${uid} ${x.date} tips ${x.tips}`);
-      assert.equal(x.owed, 0, `${uid} ${x.date} settled`);
+      // Every closed day is handed over – except the ones the demo leaves open for the office / bank ledger.
+      const ho = (fx.handovers?.[uid] || []).filter((h) => !h.deleted).flatMap((h) => h.days);
+      const open = !x.settled && x.date > (fx.settings[uid].settledThrough || '9999') && !ho.includes(x.date);
+      if (!open) assert.equal(x.owed, 0, `${uid} ${x.date} settled`);
+      else assert.ok(x.owed > 0, `${uid} ${x.date} open for the ledger`);
       checked++;
     }
     const rest = A.byRestaurant(days, s);

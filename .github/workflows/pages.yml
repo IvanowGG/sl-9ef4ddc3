@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: 22
       - name: Aggregation tests
-        run: node --test logistics/js/agg.test.mjs
+        run: node --test logistics/js/agg.test.mjs logistics/js/handover.test.mjs logistics/js/detail.test.mjs
 
   deploy:
     needs: test

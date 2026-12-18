@@ -182,7 +182,67 @@ for (const p of profiles) {
   settingsBy[p.id] = settings(k === 6 ? '2026-12-08' : FROM);
 }
 
-const out = { note: 'Измислени данни за демо режима. Генерирани от make-fixture.mjs.', today: TO, teams, profiles, settings: settingsBy, days };
+// Office handovers / bank deposits (public.handovers). The days after "settledThrough" that kept one restaurant's
+// cash for the office are left open (as the app would have them); the oldest of them are covered by handovers,
+// the way the phone marks them (late OFFICE / BANK settlement + settled).
+const handovers = {};
+const owedOf = (d) => {
+  const byR = {};
+  for (const o of d.orders) if (o.pay === 'CASH') byR[o.r] = r2((byR[o.r] || 0) + o.amt);
+  return r2(Object.entries(byR).reduce((s, [rid, v]) => s + v - (d.handedOver[rid] || 0), 0));
+};
+function ledgerFor(uid, mode, through, plan) {
+  const st = settingsBy[uid];
+  Object.assign(st, { settleMode: mode, settledThrough: through, settlePrefAt: at(through, 12, 0) });
+  const list = (handovers[uid] = []);
+  const open = days[uid].filter((d) => d.date > through && d.status === 'DONE' && (d.settlements || []).some((x) => x.late));
+  for (const d of open) {
+    d.settlements = d.settlements.filter((x) => !x.late);
+    if (!d.settlements.length) delete d.settlements;
+    d.settled = false;
+    d.settledAt = null;
+  }
+  let i = 0;
+  for (const [n, extra, change, note] of plan) {
+    const cover = open.slice(i, i + n);
+    i += n;
+    if (!cover.length) break;
+    const due = r2(cover.reduce((s, d) => s + owedOf(d), 0));
+    const last = cover[cover.length - 1];
+    const t = at(last.date, 34, 15); // the next morning
+    const id = `aaaaaaaa-0000-4000-8000-${String(list.length + 1).padStart(4, '0')}${uid.slice(-8)}`;
+    const method = mode === 'BANK' ? 'BANK' : 'OFFICE';
+    list.push({ id, at: t, method, given: r2(due + extra + change), change, days: cover.map((d) => d.date), due, note, deleted: false, deletedReason: '', by: uid });
+    for (const d of cover) {
+      const left = owedOf(d);
+      const rid = Object.keys(d.orders.reduce((m, o) => (o.pay === 'CASH' && !(o.r in d.handedOver) ? { ...m, [o.r]: 1 } : m), {}))[0];
+      (d.settlements ||= []).push({ id: t * 100 + d.settlements.length, t, r: rid, a: left, p: method, late: true, n: `Отчет ${id.slice(0, 8)}` });
+      d.settled = true;
+      d.settledAt = t;
+      d.coveredAt = t;
+    }
+  }
+  // The kept cash stays in the wallet until it is handed over: every count before that holds it too
+  // (otherwise the next days' tips would come out negative).
+  const all = days[uid];
+  for (const d of open) {
+    const a = owedOf(d);
+    const until = d.coveredAt ?? Infinity;
+    delete d.coveredAt;
+    for (const e of all) {
+      if (e.date > d.date && e.cashCounted && e.endedAt < until) e.paper = r2(e.paper + a);
+    }
+  }
+  return list;
+}
+const D = (n) => profiles[n - 1].id;
+ledgerFor(D(2), 'OFFICE', '2026-12-01', [[2, 0, 5, 'в офиса, Морска гара'], [1, 0, 0, '']]);
+ledgerFor(D(4), 'BANK', '2026-11-20', [[2, 9, 0, 'банкомат ДСК'], [2, -15, 0, 'банкомат Пощенска банка'], [1, 0, 0, '']]);
+// one deleted record (wrong amount, typed again) – shown struck through, moves nothing
+if (handovers[D(4)].length) handovers[D(4)].push({ ...handovers[D(4)][0], id: 'aaaaaaaa-0000-4000-8000-9999' + D(4).slice(-8), given: 2100, deleted: true, deletedReason: 'грешна сума, записано отново', by: D(1), at: handovers[D(4)][0].at - 600000 });
+settingsBy[D(3)].settleMode = 'RESTAURANT';
+
+const out = { note: 'Измислени данни за демо режима. Генерирани от make-fixture.mjs.', today: TO, teams, profiles, settings: settingsBy, days, handovers };
 const file = join(dirname(fileURLToPath(import.meta.url)), 'fixture.json');
 writeFileSync(file, JSON.stringify(out));
 console.log('wrote', file, Object.values(days).reduce((s, a) => s + a.length, 0), 'days');

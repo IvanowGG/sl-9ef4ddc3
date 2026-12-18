@@ -1,6 +1,7 @@
 // Data access: Supabase (real) or the demo fixture (?demo=1). Both expose the same small API.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import { phoneToEmail } from './phone.js';
+import { fromRow } from './handover.js';
 
 export const PROFILE_COLS = 'id,first_name,last_name,phone,egn_last4,role,team_id,approved,created_at,updated_at';
 const PAGE = 1000;
@@ -16,6 +17,15 @@ function bgError(e) {
   return m;
 }
 const check = ({ data, error }) => { if (error) throw new Error(bgError(error)); return data; };
+/** Table / function of migration 0002 not on the server yet (PostgREST: PGRST202/205, Postgres: 42P01/42883). */
+const missing0002 = (e) => /PGRST20[25]|42P01|42883/.test(e?.code || '') || /handovers|settle_pref/.test(e?.message || '') && /not find|does not exist|schema cache/i.test(e?.message || '');
+const HANDOVER_COLS = 'id,user_id,created_at,created_by,method,given,change,days,due,note,deleted,deleted_reason,deleted_at,deleted_by';
+
+/** A handover record → the row inserted into public.handovers (created_by is filled by the server). */
+export const handoverRow = (userId, h) => ({
+  id: h.id, user_id: userId, created_at: new Date(h.at).toISOString(), method: h.method,
+  given: h.given, change: h.change || 0, days: h.days, due: h.due, note: h.note || '',
+});
 
 export async function supabaseBackend() {
   const { createClient } = await import('../vendor/supabase-js-2.120.1.esm.js');
@@ -79,6 +89,18 @@ export async function supabaseBackend() {
     async createTeam(name) { check(await sb.from('teams').insert({ name })); },
     async renameTeam(id, name) { check(await sb.from('teams').update({ name }).eq('id', id)); },
     async revealEgn(userId) { return check(await sb.rpc('admin_reveal_egn', { p_user: userId })); },
+    /** Handovers of a driver (deleted ones too), oldest first; null when migration 0002 is not run yet. */
+    async handovers(userId) {
+      const { data, error } = await sb.from('handovers').select(HANDOVER_COLS).eq('user_id', userId).order('created_at');
+      if (error) { if (missing0002(error)) return null; throw new Error(bgError(error)); }
+      return data.map(fromRow).filter(Boolean);
+    },
+    async addHandover(userId, h) { check(await sb.from('handovers').insert(handoverRow(userId, h))); },
+    async deleteHandover(id, reason) { check(await sb.rpc('delete_handover', { p_id: id, p_reason: reason })); },
+    /** Settlement method / "settled through" of a driver; false = a newer choice is already there. */
+    async setSettlePref(userId, mode, through, at) {
+      return check(await sb.rpc('set_settle_pref', { p_user: userId, p_mode: mode, p_through: through || '', p_at: at }));
+    },
   };
 }
 
@@ -119,5 +141,25 @@ export async function demoBackend(as = 'admin') {
     async createTeam(name) { fx.teams.push({ id: crypto.randomUUID(), name }); },
     async renameTeam(id, name) { fx.teams.find((t) => t.id === id).name = name; },
     async revealEgn() { return '(демо – няма истинско ЕГН)'; },
+    async handovers(userId) { return seen(userId) ? structuredClone(fx.handovers?.[userId] || []) : []; },
+    async addHandover(userId, h) {
+      if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error('Само шофьорът, администратор или офис може да записва отчети.');
+      if ((fx.handovers[userId] ||= []).some((x) => x.id === h.id)) return;
+      fx.handovers[userId].push({ ...structuredClone(h), by: meP.id, deleted: false, deletedReason: '' });
+    },
+    async deleteHandover(id, reason) {
+      if (!reason || !reason.trim()) throw new Error('Напишете причина за изтриването.');
+      const x = Object.values(fx.handovers || {}).flat().find((r) => r.id === id);
+      if (!x) throw new Error('Няма такъв запис.');
+      if (!(meP.role === 'admin' || x.by === meP.id)) throw new Error('Само администратор (или който е направил записа) може да го изтрие.');
+      Object.assign(x, { deleted: true, deletedReason: reason.trim() });
+    },
+    async setSettlePref(userId, mode, through, at) {
+      if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error('Само шофьорът, администратор или офис може да сменя начина на отчитане.');
+      const st = (fx.settings[userId] ||= {});
+      if ((st.settlePrefAt || 0) >= at) return false;
+      Object.assign(st, { settleMode: mode, settledThrough: through || '', settlePrefAt: at });
+      return true;
+    },
   };
 }
