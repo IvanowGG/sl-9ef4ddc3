@@ -2,6 +2,7 @@
 // Pure — tested by office.test.mjs.
 import { TZ } from './agg.js';
 import { minText } from './rest.js';
+import { lang, tr } from './i18n.js';
 
 export const OPEN_DEFAULT = 600;    // 10:00
 export const CLOSE_DEFAULT = 1020;  // 17:00
@@ -32,7 +33,11 @@ export function sofiaMs(date, min) {
 const addDays = (date, n) => { const x = new Date(date + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const isWorkday = (date) => { const wd = new Date(date + 'T00:00:00Z').getUTCDay(); return wd >= 1 && wd <= 5; };
 const WD_LONG = ['неделя', 'понеделник', 'вторник', 'сряда', 'четвъртък', 'петък', 'събота'];
-const dm = (date) => `${+date.slice(8, 10)}.${date.slice(5, 7)}`;
+const WD_LONG_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const WD_SHORT = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const WD_SHORT_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const wdOf = (date) => new Date(date + 'T00:00:00Z').getUTCDay();
+const dm = (date) => (lang() === 'en' ? `${date.slice(8, 10)}/${date.slice(5, 7)}` : `${+date.slice(8, 10)}.${date.slice(5, 7)}`);
 
 /** Office hours from the settings JSON (missing / bad → 10:00 and 17:00). */
 export function officeHours(json) {
@@ -44,12 +49,13 @@ export function officeHours(json) {
   return { openMin: open, closeMin: close };
 }
 
-/** "Пон–Пет 10:00–17:00" */
-export const hoursText = (openMin, closeMin) => `Пон–Пет ${minText(openMin)}–${minText(closeMin)}`;
+/** "Пон–Пет 10:00–17:00" / "Mon–Fri 10:00–17:00" */
+export const hoursText = (openMin, closeMin) => `${tr('Пон–Пет', 'Mon–Fri')} ${minText(openMin)}–${minText(closeMin)}`;
 
-/** Text for a moment relative to today: "днес 10:00", "утре 10:00", "понеделник 22.12 10:00". */
+/** Text for a moment relative to today: "днес 10:00", "утре 10:00", "понеделник 22.12 10:00" (en: "today 10:00", "Monday 22/12 10:00"). */
 function whenText(date, min, today) {
-  const day = date === today ? 'днес' : date === addDays(today, 1) ? 'утре' : `${WD_LONG[new Date(date + 'T00:00:00Z').getUTCDay()]} ${dm(date)}`;
+  const day = date === today ? tr('днес', 'today') : date === addDays(today, 1) ? tr('утре', 'tomorrow')
+    : `${(lang() === 'en' ? WD_LONG_EN : WD_LONG)[wdOf(date)]} ${dm(date)}`;
   return `${day} ${minText(min)}`;
 }
 
@@ -77,7 +83,7 @@ export function officeDeadline(dayDate, closeMin = CLOSE_DEFAULT, now = null) {
   let d = addDays(dayDate, 1);
   while (!isWorkday(d)) d = addDays(d, 1);
   const ms = sofiaMs(d, closeMin);
-  const wd = ['нд', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][new Date(d + 'T00:00:00Z').getUTCDay()];
+  const wd = (lang() === 'en' ? WD_SHORT_EN : WD_SHORT)[wdOf(d)];
   const nowMs = now instanceof Date ? now.getTime() : now;
   return { date: d, ms, text: `${wd} ${dm(d)} ${minText(closeMin)}`, overdue: nowMs != null && nowMs > ms };
 }

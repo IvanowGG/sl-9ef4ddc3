@@ -3,6 +3,7 @@
 import { h } from './dom.js';
 import { fmtTime } from './agg.js';
 import { restIconHtml } from './rest.js';
+import { tr } from './i18n.js';
 
 const VARNA = [43.2141, 27.9147];
 /** Varna + Golden Sands, Aksakovo, Devnya side, Galata, Kamenar (same box as the app). */
@@ -18,7 +19,7 @@ export function mapCard(settings, points, opts = {}) {
   const note = h('p', { class: 'muted small' });
   const wrap = h('div', null, box, note);
   if (!window.L) {
-    box.replaceWith(h('p', { class: 'muted' }, 'Картата не се зареди (няма връзка до Leaflet).'));
+    box.replaceWith(h('p', { class: 'muted' }, tr('Картата не се зареди (няма връзка до Leaflet).', 'The map did not load (Leaflet is not reachable).')));
     return wrap;
   }
   // Build after the element is in the page (Leaflet needs a size).
@@ -73,21 +74,21 @@ function draw(box, note, settings, { deliveries, tracks }, opts) {
     const lastT = shownTracks[shownTracks.length - 1];
     const last = lastT.points[lastT.points.length - 1];
     L.circleMarker(first, { radius: 8, color: '#fff', fillColor: '#3ddc97', fillOpacity: 1, weight: 2 })
-      .bindTooltip(`Старт${shownTracks[0].t0 ? ' ' + fmtTime(shownTracks[0].t0 * 1000) : ''}`).addTo(map);
+      .bindTooltip(`${tr('Старт', 'Start')}${shownTracks[0].t0 ? ' ' + fmtTime(shownTracks[0].t0 * 1000) : ''}`).addTo(map);
     L.circleMarker(last, { radius: 8, color: '#fff', fillColor: accent, fillOpacity: 1, weight: 2 })
-      .bindTooltip(`Край${lastT.t1 ? ' ' + fmtTime(lastT.t1 * 1000) : ''}`).addTo(map);
+      .bindTooltip(`${tr('Край', 'End')}${lastT.t1 ? ' ' + fmtTime(lastT.t1 * 1000) : ''}`).addTo(map);
   }
 
   const MAX = 1500; // keep the page light for "от началото"
   const shown = deliveries.slice(-MAX);
   shown.forEach((d, i) => {
-    const title = `${d.ext ? '#' + d.ext : 'Поръчка ' + (i + 1)}${d.label ? ' · ' + d.label : ''}`;
+    const title = `${d.ext ? '#' + d.ext : tr('Поръчка ', 'Order ') + (i + 1)}${d.label ? ' · ' + d.label : ''}`;
     const detail = [
       d.r ? restIconHtml(settings.restaurants, d.r, 22) : '',
       ...[
         d.cust,
-        `${d.pay === 'CASH' ? 'в брой' : 'платена онлайн'}${d.amt ? ' ' + d.amt.toFixed(2) : ''}`,
-        `${d.date}${d.at ? ' · приета ' + fmtTime(d.at) : ''}${d.t ? ' · доставена ' + fmtTime(d.t) : ''}`,
+        `${d.pay === 'CASH' ? tr('в брой', 'cash') : tr('платена онлайн', 'paid online')}${d.amt ? ' ' + d.amt.toFixed(2) : ''}`,
+        `${d.date}${d.at ? ` · ${tr('приета', 'taken')} ` + fmtTime(d.at) : ''}${d.t ? ` · ${tr('доставена', 'delivered')} ` + fmtTime(d.t) : ''}`,
       ].filter(Boolean).map(esc),
     ].filter(Boolean).join('<br>');
     const pin = opts.day
@@ -100,9 +101,9 @@ function draw(box, note, settings, { deliveries, tracks }, opts) {
   const fit = bounds.filter(inVarna);
   if (fit.length) map.fitBounds(fit.length ? fit : bounds, { padding: [24, 24], maxZoom: 16 });
   else map.fitBounds(VARNA_AREA);
-  note.textContent = (opts.day ? '' : `Зони: ${settings.zones.length} · ресторанти: ${settings.restaurants.length} · `) +
-    `доставки на картата: ${shown.length}` + (deliveries.length > MAX ? ` (последните ${MAX} от ${deliveries.length})` : '') +
-    (shownTracks.length ? ` · маршрут: ${shownTracks.length} ${shownTracks.length === 1 ? 'отсечка' : 'отсечки'}` : ' · няма записан маршрут');
+  note.textContent = (opts.day ? '' : `${tr('Зони', 'Zones')}: ${settings.zones.length} · ${tr('ресторанти', 'restaurants')}: ${settings.restaurants.length} · `) +
+    `${tr('доставки на картата', 'deliveries on the map')}: ${shown.length}` + (deliveries.length > MAX ? tr(` (последните ${MAX} от ${deliveries.length})`, ` (the last ${MAX} of ${deliveries.length})`) : '') +
+    (shownTracks.length ? ` · ${tr('маршрут', 'route')}: ${shownTracks.length} ${shownTracks.length === 1 ? tr('отсечка', 'segment') : tr('отсечки', 'segments')}` : tr(' · няма записан маршрут', ' · no recorded route'));
 }
 
 /** The earliest date among the last n distinct dates that have a route. */

@@ -167,7 +167,7 @@ function makeDays(uid, from, to, busy) {
 const CHECKS_FROM = '2026-12-01';
 const SRC_FIELDS = { amt: 'screen', pay: 'manual', r: 'manual', addr: 'screen', tip: 'screen', bags: 'manual' };
 
-/** v2.3: chk / payFrom / rFrom / flags / hist on the orders, the day's audit, restClosed. */
+/** v2.3: chk / payFrom / rFrom / flags / hist on the orders, the day's audit (m = Bulgarian, me = English), restClosed. */
 function addChecks(day, keep, end) {
   const audit = [];
   let confirmed = 0;
@@ -177,11 +177,11 @@ function addChecks(day, keep, end) {
     o.payFrom = chk ? (rnd2() < 0.9 ? 'card' : 'screen') : pick2(['offer', 'assumed', 'screen', 'manual']);
     o.rFrom = chk ? 'card' : pick2(['current', 'redirect', 'screen', 'manual']);
     const flags = [];
-    if (o.payFrom === 'assumed') { flags.push('pay_assumed'); audit.push({ o: o.id, c: 'pay_assumed', lv: 'warn', m: `плащането е предположено – не е потвърдено от картата на поръчката` }); }
+    if (o.payFrom === 'assumed') { flags.push('pay_assumed'); audit.push({ o: o.id, c: 'pay_assumed', lv: 'warn', m: `плащането е предположено – не е потвърдено от картата на поръчката`, me: 'the payment method was assumed – not confirmed by the order card' }); }
     const x = rnd2();
-    if (x < 0.04) { flags.push('pay_conflict'); audit.push({ o: o.id, c: 'pay_conflict', lv: 'error', m: `в картата пише ${o.pay === 'CASH' ? 'платена' : 'в брой'}, а е записана ${o.pay === 'CASH' ? 'в брой' : 'платена'}` }); }
-    else if (x < 0.09) { flags.push('eur_bgn_mismatch'); audit.push({ o: o.id, c: 'eur_bgn_mismatch', lv: 'warn', m: `сумата в евро (${o.amt.toFixed(2)}) не отговаря на сумата в лева` }); }
-    else if (x < 0.13) { flags.push('amount_unlabeled'); audit.push({ o: o.id, c: 'amount_unlabeled', lv: 'info', m: `сумата е прочетена без валута – приета за евро` }); }
+    if (x < 0.04) { flags.push('pay_conflict'); audit.push({ o: o.id, c: 'pay_conflict', lv: 'error', m: `в картата пише ${o.pay === 'CASH' ? 'платена' : 'в брой'}, а е записана ${o.pay === 'CASH' ? 'в брой' : 'платена'}`, me: `the card says ${o.pay === 'CASH' ? 'paid' : 'cash'}, but it is recorded as ${o.pay === 'CASH' ? 'cash' : 'paid'}` }); }
+    else if (x < 0.09) { flags.push('eur_bgn_mismatch'); audit.push({ o: o.id, c: 'eur_bgn_mismatch', lv: 'warn', m: `сумата в евро (${o.amt.toFixed(2)}) не отговаря на сумата в лева`, me: `the EUR amount (${o.amt.toFixed(2)}) does not match the BGN amount` }); }
+    else if (x < 0.13) { flags.push('amount_unlabeled'); audit.push({ o: o.id, c: 'amount_unlabeled', lv: 'info', m: `сумата е прочетена без валута – приета за евро`, me: 'the amount was read without a currency – taken as EUR' }); }
     if (flags.length) o.flags = flags;
     const hist = [{ t: o.at, f: 'created', a: '', b: o.ext, s: 'auto' }];
     if (rnd2() < 0.3) {
@@ -202,7 +202,7 @@ function addChecks(day, keep, end) {
     o.payFrom = 'manual'; o.rFrom = 'manual'; delete o.chk;
     o.hist = [{ t: o.at, f: 'created', a: '', b: '', s: 'manual' }];
   }
-  audit.push({ o: null, c: 'summary', lv: 'info', m: `Проверени ${day.orders.length} поръчки, ${confirmed} потвърдени от картата си.` });
+  audit.push({ o: null, c: 'summary', lv: 'info', m: `Проверени ${day.orders.length} поръчки, ${confirmed} потвърдени от картата си.`, me: `Checked ${day.orders.length} orders, ${confirmed} confirmed by their card.` });
   day.audit = audit;
   // The restaurant whose cash was kept: half the time it was closed already (its cash goes to the office).
   if (keep && rnd2() < 0.5) day.restClosed = { [keep]: end - int2(20, 90) * MIN };

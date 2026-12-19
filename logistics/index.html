@@ -9,11 +9,16 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f7cf6'/%3E%3Cpath d='M8 20h16M8 14h11M8 8h7' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="css/style.css">
+  <script>
+    // Language before the first paint (js/i18n.js does the rest): localStorage 'sl.lang' = 'bg' (default) | 'en'.
+    try { if (localStorage.getItem('sl.lang') === 'en') { document.documentElement.lang = 'en'; document.title = 'Logistics · Shift Ledger'; } } catch (e) {}
+  </script>
   <script src="vendor/leaflet/leaflet.js" defer></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <div id="app"><main class="center"><p class="muted">Зареждане…</p></main></div>
-  <noscript>Сайтът има нужда от JavaScript.</noscript>
+  <div id="app"><main class="center"><p class="muted" id="boot">Зареждане…</p></main></div>
+  <script>if (document.documentElement.lang === 'en') document.getElementById('boot').textContent = 'Loading…';</script>
+  <noscript>Сайтът има нужда от JavaScript. / This site needs JavaScript.</noscript>
 </body>
 </html>

@@ -7,11 +7,12 @@
 //  - balance = Σ(given − change) − Σ(due) over the handovers that are not deleted (in cents);
 //  - toPay = Σ due days − balance.
 import { owed } from './agg.js';
+import { bi } from './i18n.js';
 
-export const MODES = Object.freeze({
-  RESTAURANT: 'По ресторанти',
-  OFFICE: 'В офиса',
-  BANK: 'По банка (внасяне на банкомат)',
+export const MODES = bi({
+  RESTAURANT: ['По ресторанти', 'At the restaurants'],
+  OFFICE: ['В офиса', 'At the office'],
+  BANK: ['По банка (внасяне на банкомат)', 'Bank (ATM deposit)'],
 });
 
 const cents = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) : 0);

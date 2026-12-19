@@ -6,6 +6,8 @@
 //   Settle.kt – owed per restaurant, late (office) handovers, what is still owed to the office
 // Settings (payLow / payHigh / tierLimit / rates / restaurants / zones) come from user_settings.data.
 
+import { tr, bi, lang } from './i18n.js';
+
 export const TZ = 'Europe/Sofia';
 
 export const DEFAULTS = Object.freeze({
@@ -281,7 +283,8 @@ export const weekStart = (isoDate) => { const x = toD(isoDate); return addDays(i
 const monthEnd = (isoDate) => { const x = toD(isoDate.slice(0, 7) + '-01'); x.setUTCMonth(x.getUTCMonth() + 1); x.setUTCDate(0); return iso(x); };
 
 const MONTHS = ['януари', 'февруари', 'март', 'април', 'май', 'юни', 'юли', 'август', 'септември', 'октомври', 'ноември', 'декември'];
-const fmtDay = (isoDate) => { const [y, m, d] = isoDate.split('-'); return `${+d}.${m}.${y}`; };
+const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const fmtDay = (isoDate) => { const [y, m, d] = isoDate.split('-'); return lang() === 'en' ? `${d}/${m}/${y}` : `${+d}.${m}.${y}`; };
 
 /** kind: day | week | month | all → { from, to, label } (inclusive ISO dates). */
 export function periodRange(kind, anchor, settings, days = []) {
@@ -294,11 +297,11 @@ export function periodRange(kind, anchor, settings, days = []) {
   if (kind === 'month') {
     const from = anchor.slice(0, 7) + '-01';
     const [y, m] = anchor.split('-');
-    return { from, to: monthEnd(anchor), label: `${MONTHS[+m - 1]} ${y}` };
+    return { from, to: monthEnd(anchor), label: `${(lang() === 'en' ? MONTHS_EN : MONTHS)[+m - 1]} ${y}` };
   }
   const first = days.reduce((m, d) => (d.date < m ? d.date : m), '9999-12-31');
   const from = settings?.startDate || (first === '9999-12-31' ? anchor : first);
-  return { from, to: '9999-12-31', label: `от ${fmtDay(from)}` };
+  return { from, to: '9999-12-31', label: `${tr('от', 'since')} ${fmtDay(from)}` };
 }
 
 /** Moves the anchor one period back (dir = -1) or forward (+1). */
@@ -428,8 +431,8 @@ export function deliveryTimes(days) {
   return { taken: avg(acc.taken), road: avg(acc.road), door: avg(acc.door), n: acc.taken.length };
 }
 
-export const PLACE = Object.freeze({ RESTAURANT: 'ресторант', OFFICE: 'офис', BANK: 'банка' });
-const PLACE_TL = { RESTAURANT: 'Отчет в ресторанта', OFFICE: 'Отчет в офиса', BANK: 'Внесено в банка' };
+export const PLACE = bi({ RESTAURANT: ['ресторант', 'restaurant'], OFFICE: ['офис', 'office'], BANK: ['банка', 'bank'] });
+const PLACE_TL = bi({ RESTAURANT: ['Отчет в ресторанта', 'Handed in at the restaurant'], OFFICE: ['Отчет в офиса', 'Handed in at the office'], BANK: ['Внесено в банка', 'Deposited at the bank'] });
 
 /** Calendar date (yyyy-mm-dd) of an instant in Sofia. */
 const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -442,18 +445,18 @@ export function settlementHistory(days, settings) {
     for (const st of d.settlements || []) {
       out.push({
         date: d.date, t: num(st.t), rid: st.r || '', restaurant: restaurantName(settings, st.r), amount: r2(num(st.a)),
-        place: PLACE[st.p] || 'ресторант', late: !!st.late, note: st.n || '',
+        place: PLACE[st.p] || PLACE.RESTAURANT, late: !!st.late, note: st.n || '',
       });
     }
   }
   return out.sort((a, b) => b.t - a.t);
 }
 
-const EV = {
-  SHIFT_START: 'Начало на смяната', ENTER_ZONE: 'В зона', LEAVE_ZONE: 'Излезе от зона', REDIRECT: 'Пренасочен',
-  ARRIVE_RESTAURANT: 'В ресторанта', ORDERS_ASSIGNED: 'Взе поръчки', LEAVE_RESTAURANT: 'Тръгна от ресторанта',
-  DELIVERED: 'Доставено', HANDOVER: 'Предаде пари', SHIFT_END: 'Край на смяната',
-};
+const EV = bi({
+  SHIFT_START: ['Начало на смяната', 'Shift start'], ENTER_ZONE: ['В зона', 'Entered zone'], LEAVE_ZONE: ['Излезе от зона', 'Left zone'], REDIRECT: ['Пренасочен', 'Redirected'],
+  ARRIVE_RESTAURANT: ['В ресторанта', 'At the restaurant'], ORDERS_ASSIGNED: ['Взе поръчки', 'Took orders'], LEAVE_RESTAURANT: ['Тръгна от ресторанта', 'Left the restaurant'],
+  DELIVERED: ['Доставено', 'Delivered'], HANDOVER: ['Предаде пари', 'Handed over cash'], SHIFT_END: ['Край на смяната', 'Shift end'],
+});
 const zoneName = (settings, id) => settings.zones.find((z) => z.id === id)?.name || id;
 
 /**
@@ -463,17 +466,18 @@ const zoneName = (settings, id) => settings.zones.find((z) => z.id === id)?.name
 export function timeline(d, settings) {
   const t = [];
   const add = (at, kind, label, detail = '', extra = {}) => { if (Number.isFinite(at) && at > 0) t.push({ t: at, kind, label, detail, ...extra }); };
-  if (d.happyStart && d.happyStart !== d.startedAt) add(d.happyStart, 'shift', 'Happy: онлайн');
-  add(d.startedAt, 'shift', 'Начало на смяната');
+  if (d.happyStart && d.happyStart !== d.startedAt) add(d.happyStart, 'shift', tr('Happy: онлайн', 'Happy: online'));
+  add(d.startedAt, 'shift', EV.SHIFT_START);
   const os = [...orders(d)].sort((a, b) => num(a.at) - num(b.at));
   os.forEach((o, i) => {
     const no = `№${i + 1}${extNo(o) ? ' (' + extNo(o) + ')' : ''}`;
     const rest = restaurantName(settings, o.r);
-    const pay = (o.pay || 'CASH') === 'CASH' ? `в брой ${r2(num(o.amt)).toFixed(2)}` : `платена ${r2(num(o.amt)).toFixed(2)}`;
-    add(o.at, 'order', `Поръчка ${no} приета`, `${rest} · ${pay}${o.tip ? ' · бакшиш ' + o.tip.toFixed(2) : ''}${o.bags ? ' · торби ' + o.bags : ''}`, { order: o.id });
-    add(o.left, 'order', `Поръчка ${no}: тръгна от ресторанта`, rest, { order: o.id });
-    add(o.arr, 'order', `Поръчка ${no}: при клиента`, [o.cust, o.addr].filter(Boolean).join(' · '), { order: o.id });
-    add(o.del, 'order', `Поръчка ${no} доставена`, [o.cust, o.addr, o.leg ? `${o.leg.toFixed(1)} км` : ''].filter(Boolean).join(' · '), { order: o.id });
+    const pay = `${(o.pay || 'CASH') === 'CASH' ? tr('в брой', 'cash') : tr('платена', 'paid')} ${r2(num(o.amt)).toFixed(2)}`;
+    const ord = tr('Поръчка', 'Order');
+    add(o.at, 'order', `${ord} ${no} ${tr('приета', 'taken')}`, `${rest} · ${pay}${o.tip ? ` · ${tr('бакшиш', 'tip')} ` + o.tip.toFixed(2) : ''}${o.bags ? ` · ${tr('торби', 'bags')} ` + o.bags : ''}`, { order: o.id });
+    add(o.left, 'order', `${ord} ${no}: ${tr('тръгна от ресторанта', 'left the restaurant')}`, rest, { order: o.id });
+    add(o.arr, 'order', `${ord} ${no}: ${tr('при клиента', 'at the customer')}`, [o.cust, o.addr].filter(Boolean).join(' · '), { order: o.id });
+    add(o.del, 'order', `${ord} ${no} ${tr('доставена', 'delivered')}`, [o.cust, o.addr, o.leg ? `${o.leg.toFixed(1)} ${tr('км', 'km')}` : ''].filter(Boolean).join(' · '), { order: o.id });
   });
   const covered = new Set(['SHIFT_START', 'SHIFT_END', 'DELIVERED', 'ORDERS_ASSIGNED']);
   for (const e of d.events || []) {
@@ -482,13 +486,13 @@ export function timeline(d, settings) {
     add(e.t, 'event', EV[e.ty] || e.ty, [where, e.i].filter(Boolean).join(' · '));
   }
   for (const p of d.parking || []) {
-    add(p.in, 'parking', 'Паркинг: влезе', p.al ? 'аларма за времето' : '');
-    if (p.out) add(p.out, 'parking', 'Паркинг: излезе', `${Math.round((p.out - p.in) / 60000)} мин`);
+    add(p.in, 'parking', tr('Паркинг: влезе', 'Parking: in'), p.al ? tr('аларма за времето', 'time alarm') : '');
+    if (p.out) add(p.out, 'parking', tr('Паркинг: излезе', 'Parking: out'), `${Math.round((p.out - p.in) / 60000)} ${tr('мин', 'min')}`);
   }
   for (const st of d.settlements || []) {
-    add(st.t, 'cash', PLACE_TL[st.p] || PLACE_TL.RESTAURANT, `${restaurantName(settings, st.r)} · ${r2(num(st.a)).toFixed(2)}${st.late ? ' · късно' : ''}`);
+    add(st.t, 'cash', PLACE_TL[st.p] || PLACE_TL.RESTAURANT, `${restaurantName(settings, st.r)} · ${r2(num(st.a)).toFixed(2)}${st.late ? ` · ${tr('късно', 'late')}` : ''}`);
   }
-  add(d.endedAt, 'shift', d.autoStopped ? 'Край на смяната (автоматично)' : 'Край на смяната');
+  add(d.endedAt, 'shift', d.autoStopped ? tr('Край на смяната (автоматично)', 'Shift end (automatic)') : EV.SHIFT_END);
   return t.sort((a, b) => a.t - b.t);
 }
 

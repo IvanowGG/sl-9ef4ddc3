@@ -2,6 +2,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import { phoneToEmail } from './phone.js';
 import { fromRow } from './handover.js';
+import { tr } from './i18n.js';
 
 export const PROFILE_COLS = 'id,first_name,last_name,phone,egn_last4,role,team_id,approved,created_at,updated_at';
 const PAGE = 1000;
@@ -11,9 +12,9 @@ export const configured = () => /^https:\/\/.+/.test(SUPABASE_URL) && !SUPABASE_
 /** Supabase error → a message for people. */
 function bgError(e) {
   const m = e?.message || String(e);
-  if (/Invalid login credentials/i.test(m)) return 'Грешен телефон или парола.';
-  if (/Email not confirmed/i.test(m)) return 'Профилът не е потвърден (изключи „Confirm email“ в Supabase).';
-  if (/Failed to fetch|NetworkError/i.test(m)) return 'Няма връзка със сървъра.';
+  if (/Invalid login credentials/i.test(m)) return tr('Грешен телефон или парола.', 'Wrong phone or password.');
+  if (/Email not confirmed/i.test(m)) return tr('Профилът не е потвърден (изключи „Confirm email“ в Supabase).', 'The profile is not confirmed (turn off “Confirm email” in Supabase).');
+  if (/Failed to fetch|NetworkError/i.test(m)) return tr('Няма връзка със сървъра.', 'No connection to the server.');
   return m;
 }
 const check = ({ data, error }) => { if (error) throw new Error(bgError(error)); return data; };
@@ -45,7 +46,7 @@ export async function supabaseBackend() {
     async session() { return check(await sb.auth.getSession()).session; },
     async login(phone, password) {
       const email = phoneToEmail(phone);
-      if (!email) throw new Error('Невалиден телефонен номер.');
+      if (!email) throw new Error(tr('Невалиден телефонен номер.', 'Invalid phone number.'));
       check(await sb.auth.signInWithPassword({ email, password }));
     },
     async logout() { await sb.auth.signOut(); },
@@ -132,30 +133,32 @@ export async function demoBackend(as = 'admin') {
     },
     async settings(userId) { return seen(userId) ? fx.settings[userId] || null : null; },
     async setMember(userId, role, teamId, approved) {
-      if (meP.role !== 'admin') throw new Error('Само администратор може да променя хората.');
+      if (meP.role !== 'admin') throw new Error(tr('Само администратор може да променя хората.', 'Only an administrator can change people.'));
       const p = fx.profiles.find((x) => x.id === userId);
       const admins = fx.profiles.filter((x) => x.role === 'admin' && x.approved && x.id !== userId);
-      if (p.role === 'admin' && (role !== 'admin' || !approved) && !admins.length) throw new Error('Не може да премахнете последния администратор.');
+      if (p.role === 'admin' && (role !== 'admin' || !approved) && !admins.length) throw new Error(tr('Не може да премахнете последния администратор.', 'You cannot remove the last administrator.'));
       Object.assign(p, { role, team_id: teamId || null, approved });
     },
     async createTeam(name) { fx.teams.push({ id: crypto.randomUUID(), name }); },
     async renameTeam(id, name) { fx.teams.find((t) => t.id === id).name = name; },
-    async revealEgn() { return '(демо – няма истинско ЕГН)'; },
+    /** Demo only: a day deleted on the phone (the row disappears from work_days). */
+    async deleteDay(userId, date) { fx.days[userId] = (fx.days[userId] || []).filter((d) => d.date !== date); },
+    async revealEgn() { return tr('(демо – няма истинско ЕГН)', '(demo – no real EGN)'); },
     async handovers(userId) { return seen(userId) ? structuredClone(fx.handovers?.[userId] || []) : []; },
     async addHandover(userId, h) {
-      if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error('Само шофьорът, администратор или офис може да записва отчети.');
+      if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error(tr('Само шофьорът, администратор или офис може да записва отчети.', 'Only the driver, an administrator or the office can record hand-ins.'));
       if ((fx.handovers[userId] ||= []).some((x) => x.id === h.id)) return;
       fx.handovers[userId].push({ ...structuredClone(h), by: meP.id, deleted: false, deletedReason: '' });
     },
     async deleteHandover(id, reason) {
-      if (!reason || !reason.trim()) throw new Error('Напишете причина за изтриването.');
+      if (!reason || !reason.trim()) throw new Error(tr('Напишете причина за изтриването.', 'Write a reason for deleting.'));
       const x = Object.values(fx.handovers || {}).flat().find((r) => r.id === id);
-      if (!x) throw new Error('Няма такъв запис.');
-      if (!(meP.role === 'admin' || x.by === meP.id)) throw new Error('Само администратор (или който е направил записа) може да го изтрие.');
+      if (!x) throw new Error(tr('Няма такъв запис.', 'No such record.'));
+      if (!(meP.role === 'admin' || x.by === meP.id)) throw new Error(tr('Само администратор (или който е направил записа) може да го изтрие.', 'Only an administrator (or whoever made the record) can delete it.'));
       Object.assign(x, { deleted: true, deletedReason: reason.trim() });
     },
     async setSettlePref(userId, mode, through, at) {
-      if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error('Само шофьорът, администратор или офис може да сменя начина на отчитане.');
+      if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error(tr('Само шофьорът, администратор или офис може да сменя начина на отчитане.', 'Only the driver, an administrator or the office can change the settlement method.'));
       const st = (fx.settings[userId] ||= {});
       if ((st.settlePrefAt || 0) >= at) return false;
       Object.assign(st, { settleMode: mode, settledThrough: through || '', settlePrefAt: at });

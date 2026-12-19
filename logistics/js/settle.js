@@ -3,14 +3,15 @@
 import { collectedBy, owedBy, r2 } from './agg.js';
 import { findRestaurant, untilOf, minText } from './rest.js';
 import { sofiaMs } from './office.js';
+import { bi, tr } from './i18n.js';
 
-export const STATUS = Object.freeze({
-  RESTAURANT: 'Отчетено в ресторанта',
-  CLOSED: 'Затворен – към офиса',
-  MISSED: 'Изпуснат срок – към офиса',
-  OFFICE: 'Отчетено в офиса',
-  BANK: 'Внесено в банка',
-  WAITING: 'Чака',
+export const STATUS = bi({
+  RESTAURANT: ['Отчетено в ресторанта', 'Handed in at the restaurant'],
+  CLOSED: ['Затворен – към офиса', 'Closed – to the office'],
+  MISSED: ['Изпуснат срок – към офиса', 'Deadline missed – to the office'],
+  OFFICE: ['Отчетено в офиса', 'Handed in at the office'],
+  BANK: ['Внесено в банка', 'Deposited at the bank'],
+  WAITING: ['Чака', 'Waiting'],
 });
 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
@@ -56,7 +57,7 @@ export function settleRows(day, restaurants = [], now = Date.now()) {
     else status = 'WAITING';
     rows.push({
       id: rid, name: r.name || rid, restaurant: r, cash, handed: r2(handed + lateRest), handedAt: atRest.length ? Math.max(...atRest) : null,
-      lateRest, office, bank, closedAt, until, untilText: `до ${minText(until)}`, deadline, owed: left,
+      lateRest, office, bank, closedAt, until, untilText: `${tr('до', 'until')} ${minText(until)}`, deadline, owed: left,
       toOffice: status !== 'RESTAURANT' && status !== 'WAITING',
       status, statusText: STATUS[status],
     });

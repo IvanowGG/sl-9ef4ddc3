@@ -217,3 +217,11 @@ tr.odetail > td { background: var(--panel2); white-space: normal; }
 .dot.on { background: var(--ok); }
 .dot.off { background: var(--bad); }
 .leaflet-tooltip .rl, .leaflet-popup-content .rl { gap: .35rem; }
+
+/* Language switch, refresh indicator */
+.seg.lang button { padding: .3rem .55rem; font-size: .8rem; }
+.corner { position: fixed; top: .6rem; right: .8rem; z-index: 10; display: flex; gap: .4rem; align-items: center; }
+.refresh { display: flex; align-items: center; gap: .35rem; }
+.refresh .stamp { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.refresh .stamp.bad { color: var(--bad); }
+.notice.deleted-day { border-radius: 8px; }
