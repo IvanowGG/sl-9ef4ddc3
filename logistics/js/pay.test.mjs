@@ -23,7 +23,7 @@ test('taxes 22 / 9: 100 € salary → 78 €, 0,25 €/km × 100 km = 25 € �
   assert.equal(P.afterTax(13.3, 22), 10.37); // 10.374 → cents
   assert.equal(P.afterTax(1.65, 9), 1.5); // 1.5015
   const p = P.dayPay({ vehicle: 'own_car', tierPay: 100, paidOrders: 60, fuelCalc: 25 }, P.PAY_DEFAULTS);
-  assert.deepEqual(p, { vehicle: 'own_car', bikeExtra: 0, salary: 100, salaryNet: 78, salaryTax: 22, fuel: 25, fuelNet: 22.75, fuelTax: 2.25 });
+  assert.deepEqual(p, { vehicle: 'own_car', salary: 100, salaryNet: 78, salaryTax: 22, fuel: 25, fuelNet: 22.75, fuelTax: 2.25 });
 });
 
 test('fuel money only for an own car; company car and bike get 0', () => {
@@ -37,26 +37,26 @@ test('fuel money only for an own car; company car and bike get 0', () => {
   assert.equal(c.salaryNet, 78);
 });
 
-test('bike extra per paid order, taxed with the salary', () => {
-  const s = { ...P.PAY_DEFAULTS, bikeExtraPerOrder: 0.5 };
-  assert.equal(P.bikeExtra('bike', 10, s), 5);
-  assert.equal(P.bikeExtra('own_car', 10, s), 0);
-  assert.equal(P.bikeExtra('company_car', 10, s), 0);
-  assert.equal(P.bikeExtra('bike', 10, P.PAY_DEFAULTS), 0); // default 0
-  const b = P.dayPay({ vehicle: 'bike', tierPay: 95, paidOrders: 10, fuelCalc: 3 }, s);
+test('bike has its own prices per order, taxed with the salary', () => {
+  const s = { payLow: 1.33, payHigh: 1.99, ...P.PAY_DEFAULTS, bikePayLow: 2.15, bikePayHigh: 2.5 };
+  assert.deepEqual(P.rates('bike', s), [2.15, 2.5]);
+  assert.deepEqual(P.rates('own_car', s), [1.33, 1.99]);
+  assert.deepEqual(P.rates('company_car', s), [1.33, 1.99]);
+  assert.deepEqual(P.rates('bike', { payLow: 1.33, payHigh: 1.99 }), [2, 2]); // default 2.00
+  const b = P.dayPay({ vehicle: 'bike', tierPay: 100, paidOrders: 10, fuelCalc: 3 }, s);
   assert.equal(b.salary, 100);
   assert.equal(b.salaryNet, 78);
   assert.equal(b.fuel, 0);
 });
 
-test('paySettingsFrom: defaults 22 / 9 / 0, own car; bad values fall back', () => {
-  assert.deepEqual(P.paySettingsFrom(null), { vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikeExtraPerOrder: 0 });
-  assert.deepEqual(P.paySettingsFrom({ vehicle: 'bike', salaryTaxPct: 10, fuelTaxPct: 0, bikeExtraPerOrder: 0.3 }), { vehicle: 'bike', salaryTaxPct: 10, fuelTaxPct: 0, bikeExtraPerOrder: 0.3 });
-  assert.deepEqual(P.paySettingsFrom({ vehicle: 'x', salaryTaxPct: 140, fuelTaxPct: -1, bikeExtraPerOrder: -2 }), { vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikeExtraPerOrder: 0 });
+test('paySettingsFrom: defaults 22 / 9 / bike 2.00, own car; bad values fall back', () => {
+  assert.deepEqual(P.paySettingsFrom(null), { vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikePayLow: 2, bikePayHigh: 2 });
+  assert.deepEqual(P.paySettingsFrom({ vehicle: 'bike', salaryTaxPct: 10, fuelTaxPct: 0, bikePayLow: 2.1, bikePayHigh: 2.3 }), { vehicle: 'bike', salaryTaxPct: 10, fuelTaxPct: 0, bikePayLow: 2.1, bikePayHigh: 2.3 });
+  assert.deepEqual(P.paySettingsFrom({ vehicle: 'x', salaryTaxPct: 140, fuelTaxPct: -1, bikePayLow: -2, bikePayHigh: 99 }), { vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikePayLow: 2, bikePayHigh: 2 });
   const s = A.settingsFrom({ salaryTaxPct: 20 });
   assert.equal(s.salaryTaxPct, 20);
   assert.equal(s.fuelTaxPct, 9);
-  assert.equal(s.bikeExtraPerOrder, 0);
+  assert.equal(s.bikePayLow, 2);
 });
 
 test('vehicle labels in both languages + icons', async () => {
@@ -73,7 +73,7 @@ test('vehicle labels in both languages + icons', async () => {
 });
 
 test('Ledger: own car vs company car vs bike in the same month (tier, fuel, taxes, net)', () => {
-  const s = A.settingsFrom({ tierLimit: 400, payLow: 1, payHigh: 2, bikeExtraPerOrder: 0.5 });
+  const s = A.settingsFrom({ tierLimit: 400, payLow: 1, payHigh: 2, bikePayLow: 1.5, bikePayHigh: 3 });
   const days = [
     day('2026-12-01', { orders: orders(100), kmTracked: 100, ratePerKm: 0.25 }), // no vehicle field = own car
     day('2026-12-02', { vehicle: 'company_car', orders: orders(100), kmTracked: 100, ratePerKm: 0.25 }),
@@ -97,8 +97,7 @@ test('Ledger: own car vs company car vs bike in the same month (tier, fuel, taxe
   assert.equal(comp.net, 78);
 
   assert.equal(bike.vehicle, 'bike');
-  assert.equal(bike.tierPay, 10); // the tier counts the company-car orders before it in the month
-  assert.equal(bike.bikeExtra, 5);
+  assert.equal(bike.tierPay, 15); // 10 × the bike's own 1.50 (still under the month limit)
   assert.equal(bike.orderPay, 15);
   assert.equal(bike.orderPayNet, 11.7);
   assert.equal(bike.fuel, 0);
@@ -109,7 +108,6 @@ test('Ledger: own car vs company car vs bike in the same month (tier, fuel, taxe
   assert.equal(t.orderPayNet, A.r2(78 + 78 + 11.7));
   assert.equal(t.fuel, 25);
   assert.equal(t.fuelNet, 22.75);
-  assert.equal(t.bikeExtra, 5);
   assert.equal(t.km, 230);
   assert.deepEqual(t.vehicles, { own_car: 1, company_car: 1, bike: 1 });
   assert.equal(t.net, A.r2(78 + 22.75 + 78 + 11.7));
@@ -124,8 +122,8 @@ test('tips are not taxed; spent comes off after tax', () => {
   assert.equal(x.net, A.r2(10.37 + 0 + 9 - 2));
 });
 
-test('byHour adds the bike extra on bike days', () => {
-  const s = A.settingsFrom({ payLow: 1, payHigh: 2, bikeExtraPerOrder: 0.5 });
+test('byHour uses the bike prices on bike days', () => {
+  const s = A.settingsFrom({ payLow: 1, payHigh: 2, bikePayLow: 1.5, bikePayHigh: 3 });
   const t = Date.UTC(2026, 11, 3, 10); // 12:00 Sofia
   const d = day('2026-12-03', { vehicle: 'bike', orders: [{ id: 1, r: 'a', at: t, amt: 1 }, { id: 2, r: 'a', at: t, amt: 1 }] });
   const b = A.byHour([d], s);
@@ -160,7 +158,7 @@ test('demo fixture: company car / bike days get no fuel money, pending + decline
       seen[x.vehicle]++;
       if (x.vehicle !== 'own_car') assert.equal(x.fuel, 0, `${uid} ${x.date}`);
       else assert.equal(x.fuel, x.fuelCalc);
-      if (x.vehicle === 'bike') assert.equal(x.bikeExtra, A.r2((x.orders + x.bonusOrders) * 0.3));
+      if (x.vehicle === 'bike') assert.ok(x.orderPay >= A.r2((x.orders + x.bonusOrders) * 2.1) - 0.001, `${uid} ${x.date}`);
       assert.equal(x.orderPayNet, P.afterTax(x.orderPay, 22));
     }
   }

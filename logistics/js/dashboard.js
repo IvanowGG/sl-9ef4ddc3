@@ -80,7 +80,7 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
   out.push(h('div', { class: 'tiles' },
     tile(tr('Поръчки', 'Orders'), n0(t.orders), t.bonusOrders ? tr(`+ ${t.bonusOrders} от шефа`, `+ ${t.bonusOrders} from the boss`) : `${t.days} ${tr('работни дни', t.days === 1 ? 'working day' : 'working days')}`),
     tile(tr('За поръчките (бруто)', 'Order pay (gross)'), m(t.orderPay),
-      `${tr('след данък', 'after tax')} ${PCT(s.salaryTaxPct)}: ${m(t.orderPayNet)}` + (t.bikeExtra ? ` · ${tr('вкл. велосипед', 'incl. bike')} ${m(t.bikeExtra)}` : '')
+      `${tr('след данък', 'after tax')} ${PCT(s.salaryTaxPct)}: ${m(t.orderPayNet)}` + (t.vehicles.bike ? ` · ${tr('велосипед', 'bike')} ${s.bikePayLow.toFixed(2)} / ${s.bikePayHigh.toFixed(2)}` : '')
         + ` · ${tr(`${s.payLow.toFixed(2)} / ${s.payHigh.toFixed(2)} след ${s.tierLimit}-та`, `${s.payLow.toFixed(2)} / ${s.payHigh.toFixed(2)} after the ${s.tierLimit}th`)}`),
     tile(tr('Гориво (бруто)', 'Fuel (gross)'), m(t.fuel),
       `${tr('след данък', 'after tax')} ${PCT(s.fuelTaxPct)}: ${m(t.fuelNet)} · ${KM(t.km)}`
@@ -309,7 +309,7 @@ function dayDetail(d, x, s, m, now = Date.now()) {
         h('dt', null, tr('Смяна', 'Shift')), h('dd', null, `${A.fmtTime(x.startedAt)} – ${A.fmtTime(x.endedAt)}`, d.breakMin ? ` (${tr('почивка', 'break')} ${d.breakMin} ${tr('мин', 'min')})` : ''),
         h('dt', null, tr('Превоз', 'Vehicle')), h('dd', { class: 'day-vehicle' }, vehicleBadge(x.vehicle), d.vehicle ? null : h('small', { class: 'muted' }, tr(' (не е записан – приема се собствена кола)', ' (not recorded – taken as own car)'))),
         h('dt', null, tr('Поръчки', 'Orders')), h('dd', null, `${x.orders}${x.bonusOrders ? ` + ${x.bonusOrders} ${tr('от шефа', 'from the boss')}` : ''} → ${m(x.orderPay)}`
-          + (x.bikeExtra ? tr(` (вкл. ${m(x.bikeExtra)} за велосипед)`, ` (incl. ${m(x.bikeExtra)} for the bike)`) : '')
+          + (x.vehicle === 'bike' ? tr(` (велосипед: ${s.bikePayLow.toFixed(2)} / ${s.bikePayHigh.toFixed(2)} на поръчка)`, ` (bike: ${s.bikePayLow.toFixed(2)} / ${s.bikePayHigh.toFixed(2)} per order)`) : '')
           + ` · ${tr('след данък', 'after tax')} ${PCT(s.salaryTaxPct)}: ${m(x.orderPayNet)}`),
         h('dt', null, tr('Км / гориво', 'Km / fuel')), h('dd', null, `${KM(x.km)}${d.kmManual != null ? tr(' (ръчно)', ' (manual)') : ''} → `
           + (x.vehicle === 'own_car' ? `${m(x.fuel)} · ${tr('след данък', 'after tax')} ${PCT(s.fuelTaxPct)}: ${m(x.fuelNet)}` : tr(...NO_FUEL[x.vehicle]))),

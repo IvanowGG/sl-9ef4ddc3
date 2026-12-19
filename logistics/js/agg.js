@@ -9,7 +9,7 @@
 // Settings (payLow / payHigh / tierLimit / rates / restaurants / zones / taxes) come from user_settings.data.
 
 import { tr, bi, lang } from './i18n.js';
-import { paySettingsFrom, dayPay, dayVehicle, PAY_DEFAULTS } from './pay.js';
+import { paySettingsFrom, dayPay, dayVehicle, rates, PAY_DEFAULTS } from './pay.js';
 
 export const TZ = 'Europe/Sofia';
 
@@ -156,10 +156,10 @@ export function owedToOffice(days) {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Pay for count orders when before were already done earlier in the same month (Pay.tiered). */
-export function tiered(before, count, s) {
+export function tiered(before, count, s, payLow = s.payLow, payHigh = s.payHigh) {
   if (count <= 0) return 0;
   const low = Math.min(Math.max(s.tierLimit - before, 0), count);
-  return r2(low * s.payLow + (count - low) * s.payHigh);
+  return r2(low * payLow + (count - low) * payHigh);
 }
 
 export class Ledger {
@@ -235,7 +235,7 @@ export class Ledger {
     const hand = handed(d);
     const isCounted = counted(d);
     const tips = isCounted ? r2(end - start - (col - hand - sp)) : null;
-    const tierPay = tiered(this.ordersBefore(d.date), paidOrders(d), s);
+    const tierPay = tiered(this.ordersBefore(d.date), paidOrders(d), s, ...rates(dayVehicle(d), s));
     const fuelCalc = fuel(d);
     const p = dayPay({ vehicle: dayVehicle(d), tierPay, paidOrders: paidOrders(d), fuelCalc }, s);
     const cashOrders = os.filter((o) => (o.pay || 'CASH') === 'CASH');
@@ -246,8 +246,7 @@ export class Ledger {
       bonusOrders: Math.max(0, d.bonusOrders | 0),
       vehicle: p.vehicle,
       tierPay,
-      bikeExtra: p.bikeExtra,
-      orderPay: p.salary, // gross, incl. the bike extra
+      orderPay: p.salary, // gross (bike days at the bike prices)
       orderPayNet: p.salaryNet,
       km: km(d),
       fuelCalc, // km × rate (or override) whatever the vehicle
@@ -343,7 +342,7 @@ export function totals(sums) {
     closed: w.filter((s) => s.status === 'DONE').length,
     orders: 0, bonusOrders: 0, orderPay: 0, km: 0, fuel: 0, tips: 0, onlineTips: 0, spent: 0, net: 0,
     cashCollected: 0, paidOnline: 0, cashOrders: 0, paidOrders: 0, bags: 0, hours: 0, owed: 0,
-    orderPayNet: 0, fuelNet: 0, bikeExtra: 0, grossNet: 0, vehicles: { own_car: 0, company_car: 0, bike: 0 },
+    orderPayNet: 0, fuelNet: 0, grossNet: 0, vehicles: { own_car: 0, company_car: 0, bike: 0 },
   };
   for (const s of w) {
     for (const k of ['orders', 'bonusOrders', 'orderPay', 'km', 'fuel', 'onlineTips', 'spent', 'net', 'cashCollected',
@@ -351,14 +350,13 @@ export function totals(sums) {
     // Newer fields (older / hand-made summaries without them: gross = after tax).
     t.orderPayNet += num(s.orderPayNet, s.orderPay);
     t.fuelNet += num(s.fuelNet, s.fuel);
-    t.bikeExtra += num(s.bikeExtra);
     t.grossNet += num(s.grossNet, s.net);
     t.vehicles[s.vehicle in t.vehicles ? s.vehicle : 'own_car']++;
     t.tips += s.tips ?? 0;
     t.hours += s.hours ?? 0;
   }
   for (const k of ['orderPay', 'fuel', 'tips', 'onlineTips', 'spent', 'net', 'cashCollected', 'paidOnline', 'owed',
-    'orderPayNet', 'fuelNet', 'bikeExtra', 'grossNet']) t[k] = r2(t[k]);
+    'orderPayNet', 'fuelNet', 'grossNet']) t[k] = r2(t[k]);
   t.km = Math.round(t.km * 10) / 10;
   t.perHour = t.hours >= 0.1 ? r2(t.net / t.hours) : null;
   t.perOrder = t.orders > 0 ? r2(t.net / t.orders) : null;
@@ -419,8 +417,8 @@ export const fmtTime = (ms) => (ms == null ? '—' : timeFmt.format(new Date(ms)
 
 /**
  * Orders and their pay by hour of day (Europe/Sofia, by the time the order was taken). Each order is paid at the
- * rate of its place in the month (1..tierLimit → payLow, later → payHigh), like Pay.tiered (+ the bike extra on a
- * bike day; gross, before tax).
+ * rate of its place in the month (1..tierLimit → payLow, later → payHigh), like Pay.tiered (bike days at the bike
+ * prices; gross, before tax).
  * history = every day of the driver (for the month counts), days = the period shown.
  */
 export function byHour(days, settings, history = days) {
@@ -428,13 +426,13 @@ export function byHour(days, settings, history = days) {
   const buckets = Array.from({ length: 24 }, (_, h) => ({ hour: h, orders: 0, pay: 0 }));
   for (const d of days) {
     let n = l.ordersBefore(d.date);
-    const extra = dayVehicle(d) === 'bike' ? num(settings.bikeExtraPerOrder) : 0;
+    const [lo, hi] = rates(dayVehicle(d), settings);
     for (const o of [...orders(d)].sort((a, b) => num(a.at) - num(b.at))) {
       n++;
       if (!o.at) continue;
       const b = buckets[hourOf(o.at)];
       b.orders++;
-      b.pay += (n <= settings.tierLimit ? settings.payLow : settings.payHigh) + extra;
+      b.pay += n <= settings.tierLimit ? lo : hi;
     }
   }
   for (const b of buckets) b.pay = r2(b.pay);

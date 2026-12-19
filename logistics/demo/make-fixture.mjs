@@ -46,7 +46,7 @@ function settings(startDate) {
     fuelPayFrom: 1, fuelPayTo: 5, salaryPayFrom: 20, salaryPayTo: 25, minFloat: 25, minFloatPaper: 20, coinRound: 0.1,
     uiLanguage: 'bg', onboardingDone: true, zones, restaurants: [...restaurants, ...extraRestaurants],
     officeOpenMin: 600, officeDeadlineMin: 1020,
-    vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikeExtraPerOrder: 0, // v2.5 (migration 0003)
+    vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikePayLow: 2, bikePayHigh: 2, // v2.5 (migration 0003)
   };
 }
 
@@ -301,7 +301,7 @@ for (const d of days[D(2)]) if (d.date >= '2026-12-01') d.vehicle = 'own_car';
 for (const d of days[D(4)]) if (d.date >= '2026-11-16') d.vehicle = 'company_car';
 for (const d of days[D(3)]) d.vehicle = 'bike';
 for (const d of days[D(6)]) d.vehicle = 'company_car';
-Object.assign(settingsBy[D(3)], { vehicle: 'bike', bikeExtraPerOrder: 0.3 });
+Object.assign(settingsBy[D(3)], { vehicle: 'bike', bikePayLow: 2.1, bikePayHigh: 2.1 });
 Object.assign(settingsBy[D(4)], { vehicle: 'company_car' });
 Object.assign(settingsBy[D(6)], { vehicle: 'company_car', uiLanguage: 'en' });
 ledgerFor(D(2), 'OFFICE', '2026-12-01', [[2, 0, 5, 'в офиса, Морска гара'], [1, 0, 0, '']]);
