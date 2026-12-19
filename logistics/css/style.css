@@ -234,3 +234,31 @@ tr.odetail > td { background: var(--panel2); white-space: normal; }
 button.bad { color: var(--bad); border-color: var(--bad); }
 details.declined > summary { cursor: pointer; font-weight: 600; }
 .top nav .count { display: inline-block; min-width: 1.2em; margin-left: .3rem; padding: 0 .35rem; border-radius: 99px; background: var(--warn); color: #000; font-size: .72rem; font-weight: 700; text-align: center; }
+
+/* Logs tab */
+.logs-head { align-items: center; justify-content: space-between; }
+.logs-tools { align-items: center; }
+.logs-search { flex: 1 1 16rem; min-width: 12rem; }
+.logs-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .5rem; }
+.chip { padding: .2rem .65rem; border-radius: 99px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-weight: 500; font-size: .85rem; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip .n { margin-left: .35rem; opacity: .7; font-size: .78rem; }
+.logs-day h3 { font-size: .95rem; margin: 1rem 0 .35rem; }
+.logs-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.log { display: grid; grid-template-columns: 3.4rem 7.5rem 1fr; gap: .5rem; padding: .45rem .7rem; border-top: 1px solid var(--line); font-size: .9rem; align-items: start; }
+.log:first-child { border-top: 0; }
+.log.warn { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.log.error { background: color-mix(in srgb, var(--bad, #d33) 10%, transparent); }
+.log-time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.log-cat { font-size: .78rem; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 .45rem; justify-self: start; white-space: nowrap; }
+.log-cat.c-admin { color: var(--accent); border-color: var(--accent); }
+.log-cat.c-money { color: var(--ok); }
+.log-cat.c-checks { color: var(--warn); }
+.log-text { min-width: 0; overflow-wrap: anywhere; }
+.log-note { margin-top: .15rem; font-style: italic; }
+@media (max-width: 560px) {
+  .log { grid-template-columns: 3rem 1fr; }
+  .log-cat { grid-column: 2; }
+  .log-text { grid-column: 1 / -1; }
+}
+.log.warn, .log.error { color: var(--text); min-height: 0; }

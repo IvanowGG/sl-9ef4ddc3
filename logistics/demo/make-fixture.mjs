@@ -310,7 +310,56 @@ ledgerFor(D(4), 'BANK', '2026-11-20', [[2, 9, 0, 'банкомат ДСК'], [2,
 if (handovers[D(4)].length) handovers[D(4)].push({ ...handovers[D(4)][0], id: 'aaaaaaaa-0000-4000-8000-9999' + D(4).slice(-8), given: 2100, deleted: true, deletedReason: 'грешна сума, записано отново', by: D(1), at: handovers[D(4)][0].at - 600000 });
 settingsBy[D(3)].settleMode = 'RESTAURANT';
 
-const out = { note: 'Измислени данни за демо режима. Генерирани от make-fixture.mjs.', today: TO, teams, profiles, settings: settingsBy, days, handovers };
+// v2.7 / migration 0006: the event log (server side) and the app's change log per day (day.chg).
+let seed3 = 20261220;
+const rnd3 = () => ((seed3 = (seed3 * 1103515245 + 12345) % 2147483648) / 2147483648);
+const ADMIN = D(1);
+const events = [];
+const ev = (at, kind, subject, actor, data = {}) => events.push({ id: events.length + 1, at: new Date(at).toISOString(), kind, subject, actor, data });
+const iso = (t) => Date.parse(t);
+for (const p of profiles) {
+  const t = iso(p.created_at);
+  ev(t, 'profile.registered', p.id, p.id, { name: `${p.first_name} ${p.last_name}`, role: 'driver', approved: p.role === 'admin' });
+  if (p.approved && p.role !== 'admin') ev(t + 2 * 3600e3, 'admin.approve', p.id, ADMIN, { name: `${p.first_name} ${p.last_name}` });
+  if (p.role !== 'driver' && p.role !== 'admin') ev(t + 3 * 3600e3, 'admin.member', p.id, ADMIN, { role: ['driver', p.role], team: [null, p.team_id], approved: [true, true] });
+  else if (p.team_id && p.role === 'driver' && p.approved) ev(t + 3 * 3600e3, 'admin.member', p.id, ADMIN, { role: ['driver', 'driver'], team: [null, p.team_id], approved: [true, true] });
+  if (p.declined_at) ev(iso(p.declined_at), 'admin.decline', p.id, ADMIN, { name: `${p.first_name} ${p.last_name}` });
+}
+ev(iso('2026-11-03T10:12:00Z'), 'admin.egn_reveal', D(4), ADMIN, {});
+ev(iso('2026-12-10T19:00:00Z'), 'profile.prefs', D(3), D(3), { vehicle: ['own_car', 'bike'], lang: ['bg', 'bg'] });
+ev(iso('2026-12-10T19:01:00Z'), 'settings.change', D(3), D(3), { keys: { vehicle: ['own_car', 'bike'], bikePayLow: [2, 2.1], bikePayHigh: [2, 2.1] } });
+ev(iso('2026-11-02T07:00:00Z'), 'settings.change', D(2), D(2), { keys: { salaryTaxPct: [0, 22], fuelTaxPct: [0, 9] } });
+for (const [code, name, t] of [[13, '2.6', '2026-12-18T22:00:00Z'], [14, '2.6.1', '2026-12-19T00:40:00Z'], [15, '2.6.2', '2026-12-19T02:05:00Z']])
+  ev(iso(t), 'release.publish', null, ADMIN, { version: name, code, required: true, notes: '' });
+const AREAS = [['CASH', 'Cash', () => [`${(10 + rnd3() * 30).toFixed(2)}`, `${(10 + rnd3() * 30).toFixed(2)}`], ['клиентът даде повече', 'грешно прочетена сума', '']],
+  ['DAY', 'Km', () => [`${Math.round(60 + rnd3() * 60)}`, `${Math.round(60 + rnd3() * 60)}`], ['GPS-ът изгуби сигнал', '']],
+  ['TIPS', 'Tips', () => ['0.00', `${(rnd3() * 6).toFixed(2)}`], ['']],
+  ['SCHEDULE', 'Shift', () => ['11:00–19:00', '11:00–21:00'], ['']]];
+for (const [uid, list] of Object.entries(days)) {
+  for (const d of list) {
+    const end = Date.parse(`${d.date}T20:30:00Z`);
+    // uploads during the day (merged per hour on the server) and the day's first upload
+    ev(Date.parse(`${d.date}T09:05:00Z`), 'day.create', uid, uid, { day: d.date, status: 'ACTIVE', orders: 0, app_version: '2.6' });
+    if (d.date >= '2026-12-01') ev(end, 'day.upload', uid, uid, { day: d.date, status: d.status, orders: (d.orders || []).length, app_version: d.date >= '2026-12-18' ? '2.7' : '2.6', count: 1 + Math.floor(rnd3() * 12) });
+    if (d.date < '2026-12-01') continue;
+    const chg = [];
+    const n = Math.floor(rnd3() * 3);
+    for (let i = 0; i < n; i++) {
+      const [a, f, val, notes] = AREAS[Math.floor(rnd3() * AREAS.length)];
+      const [o, nn] = val();
+      chg.push({ t: end + (i + 1) * 60e3, a, f, o, n: nn, note: notes[Math.floor(rnd3() * notes.length)], s: a === 'SCHEDULE' ? 'MCP' : 'MANUAL' });
+    }
+    if (chg.length) d.chg = chg;
+  }
+}
+ev(iso('2026-12-12T21:40:00Z'), 'day.delete', D(2), D(2), { day: '2026-12-12', status: 'DONE', orders: 1 });
+for (const [uid, list] of Object.entries(handovers)) for (const x of list) {
+  ev(x.at, 'handover.add', uid, x.by, { id: x.id, method: x.method, given: x.given, change: x.change, due: x.due, days: x.days, note: x.note });
+  if (x.deleted) ev(x.at + 300e3, 'handover.delete', uid, x.by, { id: x.id, method: x.method, given: x.given, reason: x.deletedReason });
+}
+events.sort((a, b) => (a.at < b.at ? 1 : -1)).forEach((e, i) => { e.id = events.length - i; });
+
+const out = { note: 'Измислени данни за демо режима. Генерирани от make-fixture.mjs.', today: TO, teams, profiles, settings: settingsBy, days, handovers, events };
 const file = join(dirname(fileURLToPath(import.meta.url)), 'fixture.json');
 writeFileSync(file, JSON.stringify(out));
 console.log('wrote', file, Object.values(days).reduce((s, a) => s + a.length, 0), 'days');

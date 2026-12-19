@@ -26,6 +26,11 @@ const check = ({ data, error }) => { if (error) throw new Error(bgError(error));
 /** Column / function of migration 0003 not on the server yet (42703 = undefined column, PGRST202/204, 42883). */
 export const missing0003 = (e) => /42703|PGRST20[24]|42883/.test(e?.code || '') || /vehicle|lang|declined_at|pending_profiles|admin_decide/.test(e?.message || '') && /not find|does not exist|schema cache/i.test(e?.message || '');
 const missing0002 = (e) => /PGRST20[25]|42P01|42883/.test(e?.code || '') || /handovers|settle_pref/.test(e?.message || '') && /not find|does not exist|schema cache/i.test(e?.message || '');
+/** The server has no event log yet (migration 0006 not run). */
+export const missing0006 = (e) => /PGRST20[25]|42P01/.test(e?.code || '') || /event_log/.test(e?.message || '') && /not find|does not exist|schema cache/i.test(e?.message || '');
+/** Most log lines loaded at once. */
+export const EVENTS_MAX = 3000;
+
 const HANDOVER_COLS = 'id,user_id,created_at,created_by,method,given,change,days,due,note,deleted,deleted_reason,deleted_at,deleted_by';
 
 /** A handover record → the row inserted into public.handovers (created_by is filled by the server). */
@@ -116,6 +121,22 @@ export async function supabaseBackend() {
     async renameTeam(id, name) { check(await sb.from('teams').update({ name }).eq('id', id)); },
     async revealEgn(userId) { return check(await sb.rpc('admin_reveal_egn', { p_user: userId })); },
     /** Handovers of a driver (deleted ones too), oldest first; null when migration 0002 is not run yet. */
+    /** Server log lines (newest first). subject = one person or '' for everybody I may see; from / to = 'yyyy-mm-dd'. null = no 0006. */
+    async events({ subject = '', from = '', to = '' } = {}) {
+      const out = [];
+      for (let off = 0; off < EVENTS_MAX; off += PAGE) {
+        let q = sb.from('event_log').select('id,at,actor,subject,kind,data').order('at', { ascending: false }).range(off, Math.min(off + PAGE, EVENTS_MAX) - 1);
+        if (subject) q = q.eq('subject', subject);
+        // a day back / forward: the period is in Sofia time, the filter on the page cuts it exactly
+        if (from) q = q.gte('at', new Date(Date.parse(`${from}T00:00:00Z`) - 86400000).toISOString());
+        if (to) q = q.lt('at', new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 86400000).toISOString());
+        const { data, error } = await q;
+        if (error) { if (missing0006(error)) return null; throw new Error(bgError(error)); }
+        out.push(...data);
+        if (data.length < PAGE) break;
+      }
+      return out;
+    },
     async handovers(userId) {
       const { data, error } = await sb.from('handovers').select(HANDOVER_COLS).eq('user_id', userId).order('created_at');
       if (error) { if (missing0002(error)) return null; throw new Error(bgError(error)); }
@@ -181,6 +202,12 @@ export async function demoBackend(as = 'admin') {
     /** Demo only: a day deleted on the phone (the row disappears from work_days). */
     async deleteDay(userId, date) { fx.days[userId] = (fx.days[userId] || []).filter((d) => d.date !== date); },
     async revealEgn() { return tr('(демо – няма истинско ЕГН)', '(demo – no real EGN)'); },
+    async events({ subject = '', from = '', to = '' } = {}) {
+      const admin = meP.role === 'admin';
+      return (fx.events || []).filter((e) => (admin || (e.subject && seen(e.subject) && !['admin.egn_reveal', 'release.publish'].includes(e.kind)))
+        && (!subject || e.subject === subject)
+        && (!from || e.at.slice(0, 10) >= from) && (!to || e.at.slice(0, 10) <= to)).map((e) => structuredClone(e));
+    },
     async handovers(userId) { return seen(userId) ? structuredClone(fx.handovers?.[userId] || []) : []; },
     async addHandover(userId, h) {
       if (!(userId === meP.id || ['admin', 'office'].includes(meP.role))) throw new Error(tr('Само шофьорът, администратор или офис може да записва отчети.', 'Only the driver, an administrator or the office can record hand-ins.'));
