@@ -1,17 +1,17 @@
 // Boot, login, navigation (hash routes: #/dash?u=…&p=…&d=…, #/team?p=…&d=…&t=…, #/people), language switch and
 // auto-refresh (every 60 s while the tab is visible, when logged in to Supabase).
 import { configured, supabaseBackend, demoBackend } from './data.js';
-import { h, clear, fullName, ROLE } from './dom.js';
+import { h, clear, fullName, ROLE, vehicleBadge } from './dom.js';
 import { renderDashboard } from './dashboard.js';
 import { renderTeam } from './team.js';
-import { renderPeople } from './people.js';
+import { renderPeople, splitPeople } from './people.js';
 import { tr, lang, setLang, onLang, LANG_KEY } from './i18n.js';
 
 const app = document.getElementById('app');
 const params = new URLSearchParams(location.search);
 const DEMO = params.get('demo') === '1';
 let backend;
-let ctx = null; // { me, profiles, teams }
+let ctx = null; // { me, profiles, teams, pending } — pending: admin's pending_profiles() (null = not admin / no 0003)
 const cache = new Map(); // userId → { days, settings, handovers }
 let screen = null; // re-draws the current screen when there is no ctx (login, errors)
 
@@ -233,12 +233,14 @@ function shell(main) {
   const tabs = [['dash', tr('Табло', 'Dashboard')]];
   if (me.role !== 'driver') tabs.push(['team', me.role === 'lead' ? tr('Моят екип', 'My team') : tr('Екип', 'Team')]);
   if (me.role === 'admin') tabs.push(['people', tr('Хора', 'People')]);
+  const waiting = me.role === 'admin' ? splitPeople(ctx.profiles, ctx.pending).pending.length : 0;
   stampEl = h('span', { class: 'stamp muted small', 'aria-live': 'polite' });
   updateStamp();
   return h('div', { class: 'shell' },
     h('header', { class: 'top' },
       h('div', { class: 'brand' }, tr('Логистика', 'Logistics'), backend.demo ? h('span', { class: 'badge warn' }, tr('ДЕМО', 'DEMO')) : null),
-      h('nav', null, tabs.map(([k, label]) => h('a', { href: `#/${k}`, class: r.view === k ? 'on' : '' }, label))),
+      h('nav', null, tabs.map(([k, label]) => h('a', { href: `#/${k}`, class: r.view === k ? 'on' : '' }, label,
+        k === 'people' && waiting ? h('span', { class: 'count', title: tr(`${waiting} чакат одобрение`, `${waiting} waiting for approval`), 'aria-label': tr(`${waiting} чакат одобрение`, `${waiting} waiting for approval`) }, String(waiting)) : null))),
       h('div', { class: 'refresh' }, stampEl,
         h('button', { class: 'ghost icon', type: 'button', title: tr('Обнови сега', 'Refresh now'), 'aria-label': tr('Обнови сега', 'Refresh now'),
           onclick: async () => { await refresh({ manual: true }); schedule(); } }, '↻')),
@@ -248,7 +250,9 @@ function shell(main) {
         themeBtn(),
         h('button', { class: 'ghost', onclick: async () => { await backend.logout(); ctx = null; cache.clear(); stopRefresh(); loginScreen(); } }, tr('Изход', 'Log out')))),
     backend.demo ? demoBar(me) : null,
-    !me.approved ? h('p', { class: 'notice' }, tr('Профилът ти чака одобрение от администратора. Дотогава виждаш само своите данни.', 'Your profile is waiting for the administrator\'s approval. Until then you see only your own data.')) : null,
+    !me.approved ? h('p', { class: 'notice' }, me.declined_at
+      ? tr('Регистрацията ти е отказана от администратора. Виждаш само своите данни; обърни се към администратора, ако е грешка.', 'Your registration was declined by the administrator. You see only your own data; ask the administrator if this is a mistake.')
+      : tr('Профилът ти чака одобрение от администратора. Дотогава виждаш само своите данни.', 'Your profile is waiting for the administrator\'s approval. Until then you see only your own data.')) : null,
     h('main', null, main));
 }
 
@@ -284,17 +288,19 @@ async function render({ quiet = false } = {}) {
   if (!quiet) clear(app, root);
   try {
     if (r.view === 'people' && me.role === 'admin') {
-      renderPeople(main, { backend, me, profiles, teams, toast, reload: async () => { await loadCtx(); render(); } });
+      renderPeople(main, { backend, me, profiles, teams, pending: ctx.pending, toast, reload: async () => { await loadCtx(); render(); } });
     } else if (r.view === 'team' && me.role !== 'driver') {
-      await renderTeam(main, { backend, me, profiles: profiles.filter((p) => p.role !== 'office'), teams, state: r, go, today: today() });
+      await renderTeam(main, { backend, me, profiles: profiles.filter((p) => p.role !== 'office' && !(p.declined_at && !p.approved)), teams, state: r, go, today: today() });
     } else {
       const visible = me.role === 'driver' ? [me] : profiles;
       const uid = dashUid(r);
       const picker = visible.length > 1 ? h('label', { class: 'inline picker' }, tr('Шофьор ', 'Driver '),
         h('select', { onchange: (e) => go({ view: 'dash', u: e.target.value }) },
           visible.map((p) => h('option', { value: p.id, selected: p.id === uid }, fullName(p) + (p.id === me.id ? tr(' (аз)', ' (me)') : ''))))) : null;
+      const shown = visible.find((p) => p.id === uid) || me;
+      const veh = h('span', { class: 'who-veh', title: tr('Превоз по профила (всеки ден пази своя)', 'Vehicle in the profile (every day keeps its own)') }, vehicleBadge(shown.vehicle));
       const body = h('div');
-      clear(main, picker, body);
+      clear(main, h('div', { class: 'row driver-head' }, picker || h('strong', null, fullName(shown)), veh), body);
       const { days, settings, handovers } = await driverData(uid);
       if (seq !== renderSeq) return; // a newer render took over
       renderDashboard(body, {
@@ -313,8 +319,10 @@ async function render({ quiet = false } = {}) {
 async function loadCtx() {
   const me = await backend.me();
   if (!me) return null;
-  const [profiles, teams] = await Promise.all([backend.profiles(), backend.teams()]);
-  ctx = { me, profiles, teams };
+  const pendingP = me.role === 'admin' && backend.pendingProfiles
+    ? backend.pendingProfiles().catch((e) => { console.warn('pending_profiles', e); return null; }) : null;
+  const [profiles, teams, pending] = await Promise.all([backend.profiles(), backend.teams(), pendingP]);
+  ctx = { me, profiles, teams, pending };
   return ctx;
 }
 

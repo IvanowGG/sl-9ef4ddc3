@@ -64,7 +64,8 @@ test('tips = extra cash after the count, with the carried start cash', () => {
   assert.equal(s1.cashCollected, 30);
   assert.equal(s1.paidOnline, 15);
   assert.equal(s1.owed, 10);
-  assert.equal(s1.net, A.r2(3 * 1.33 + 0 + 5 - 3));
+  assert.equal(s1.net, A.r2(A.r2(3 * 1.33 * 0.78) + 0 + 5 - 3)); // order pay after 22 % tax; tips not taxed
+  assert.equal(s1.grossNet, A.r2(3 * 1.33 + 0 + 5 - 3));
   // d2 starts with what d1 carried (42); counted 32 with nothing collected → tips −10
   assert.equal(l.summary(d2).startCash, 42);
   assert.equal(l.summary(d2).tips, -10);

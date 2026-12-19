@@ -1,6 +1,7 @@
 // One driver's dashboard: period picker, totals, charts, restaurants, settlements, timeline, map.
 import * as A from './agg.js';
-import { h, card, table, td, money, n1, n0, dateBg, weekday, hm, STATUS } from './dom.js';
+import { h, card, table, td, money, n1, n0, dateBg, weekday, hm, STATUS, vehicleBadge } from './dom.js';
+import { VEHICLES, VEHICLE, vehicleText } from './pay.js';
 import { barChart, compareBars } from './charts.js';
 import { mapCard } from './map.js';
 import { handoverState, handoverTop, handoverSection, topVisible } from './handoverUi.js';
@@ -31,6 +32,18 @@ const tile = (label, value, sub, cls = '') => h('div', { class: `tile ${cls}` },
 
 const MIN = (v) => (v == null ? '—' : `${n1(v)} ${tr('мин', 'min')}`);
 const KM = (v) => `${n1(v)} ${tr('км', 'km')}`;
+const PCT = (v) => `${String(v).replace('.', ',')} %`;
+/** Why a day has no fuel money. */
+const NO_FUEL = { company_car: ['служебна кола – карта за гориво, без пари за гориво', 'company car – fuel card, no fuel money'], bike: ['велосипед – без пари за гориво', 'bike – no fuel money'] };
+
+/** "Превоз" tile: the vehicle of the day, or how many days of the period were on each vehicle. */
+function vehicleTile(t) {
+  const used = VEHICLES.filter((k) => t.vehicles[k]);
+  const main = used.length ? used.reduce((a, b) => (t.vehicles[b] > t.vehicles[a] ? b : a)) : null;
+  return tile(tr('Превоз', 'Vehicle'), main ? vehicleText(main) : '—',
+    used.length > 1 ? used.map((k) => `${VEHICLE[k]}: ${t.vehicles[k]} ${plural(t.vehicles[k], 'ден', 'дни', 'day', 'days')}`).join(' · ')
+      : main && main !== 'own_car' ? tr(...NO_FUEL[main]) : null);
+}
 
 export function renderDashboard(root, { days, settingsJson, state, go, today, me, uid, backend, handovers, profiles = [], toast = () => {}, reload = async () => {} }) {
   const s = A.settingsFrom(settingsJson);
@@ -61,16 +74,21 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
   }
 
   out.push(periodBar(state, s, days, go, today));
-  if (!settingsJson) out.push(h('p', { class: 'muted small' }, tr('Няма качени настройки от приложението – използват се стандартните (1,33 / 1,99 €, 400 поръчки, 0,20 €/км).', 'No settings uploaded from the app – using the defaults (1,33 / 1,99 €, 400 orders, 0,20 €/km).')));
+  if (!settingsJson) out.push(h('p', { class: 'muted small' }, tr('Няма качени настройки от приложението – използват се стандартните (1,33 / 1,99 €, 400 поръчки, 0,20 €/км, данъци 22 % / 9 %).', 'No settings uploaded from the app – using the defaults (1,33 / 1,99 €, 400 orders, 0,20 €/km, taxes 22 % / 9 %).')));
 
   // ---- Totals
   out.push(h('div', { class: 'tiles' },
     tile(tr('Поръчки', 'Orders'), n0(t.orders), t.bonusOrders ? tr(`+ ${t.bonusOrders} от шефа`, `+ ${t.bonusOrders} from the boss`) : `${t.days} ${tr('работни дни', t.days === 1 ? 'working day' : 'working days')}`),
-    tile(tr('За поръчките', 'Order pay'), m(t.orderPay), tr(`${s.payLow.toFixed(2)} / ${s.payHigh.toFixed(2)} след ${s.tierLimit}-та`, `${s.payLow.toFixed(2)} / ${s.payHigh.toFixed(2)} after the ${s.tierLimit}th`)),
-    tile(tr('Гориво', 'Fuel'), m(t.fuel), KM(t.km)),
+    tile(tr('За поръчките (бруто)', 'Order pay (gross)'), m(t.orderPay),
+      `${tr('след данък', 'after tax')} ${PCT(s.salaryTaxPct)}: ${m(t.orderPayNet)}` + (t.bikeExtra ? ` · ${tr('вкл. велосипед', 'incl. bike')} ${m(t.bikeExtra)}` : '')
+        + ` · ${tr(`${s.payLow.toFixed(2)} / ${s.payHigh.toFixed(2)} след ${s.tierLimit}-та`, `${s.payLow.toFixed(2)} / ${s.payHigh.toFixed(2)} after the ${s.tierLimit}th`)}`),
+    tile(tr('Гориво (бруто)', 'Fuel (gross)'), m(t.fuel),
+      `${tr('след данък', 'after tax')} ${PCT(s.fuelTaxPct)}: ${m(t.fuelNet)} · ${KM(t.km)}`
+        + (t.vehicles.company_car + t.vehicles.bike ? ` · ${tr('без пари за гориво', 'no fuel money')}: ${t.vehicles.company_car + t.vehicles.bike} ${plural(t.vehicles.company_car + t.vehicles.bike, 'ден', 'дни', 'day', 'days')}` : '')),
+    vehicleTile(t),
     tile(tr('Бакшиши (кеш)', 'Tips (cash)'), m(t.tips), tr('от броенето в края', 'from the count at the end')),
     tile(tr('Онлайн бакшиши', 'Online tips'), m(t.onlineTips), tr('от Happy', 'from Happy')),
-    tile(tr('Нето', 'Net'), m(t.net), t.perHour != null ? `${m(t.perHour)}/${tr('ч', 'h')} · ${hm(t.hours)}` : null, 'accent'),
+    tile(tr('Нето (след данъци)', 'Net (after tax)'), m(t.net), `${tr('бруто', 'gross')} ${m(t.grossNet)}` + (t.perHour != null ? ` · ${m(t.perHour)}/${tr('ч', 'h')} · ${hm(t.hours)}` : ''), 'accent'),
     tile(tr('В брой / онлайн', 'Cash / online'), `${t.cashOrders} / ${t.paidOrders}`, `${m(t.cashCollected)} / ${m(t.paidOnline)}`),
     tile(tr('Торби', 'Bags'), n0(t.bags)),
     tile(tr('Средно до доставка', 'Average to delivery'), dt.taken != null ? MIN(dt.taken) : '—', dt.road != null ? `${tr('от ресторанта', 'from the restaurant')} ${MIN(dt.road)}` : null),
@@ -136,13 +154,13 @@ export function renderDashboard(root, { days, settingsJson, state, go, today, me
   if (state.p !== 'day') {
     const byDate = new Map(pDays.map((d) => [d.date, d]));
     out.push(card(tr('Дни', 'Days'), table(
-      [tr('Дата', 'Date'), tr('Статус', 'Status'), { label: tr('Поръчки', 'Orders'), num: 1 }, { label: tr('Поръчки €', 'Orders €'), num: 1 }, { label: tr('Км', 'Km'), num: 1 }, { label: tr('Гориво', 'Fuel'), num: 1 }, { label: tr('Бакшиши', 'Tips'), num: 1 }, { label: tr('Нето', 'Net'), num: 1 }, { label: tr('Часове', 'Hours'), num: 1 },
+      [tr('Дата', 'Date'), tr('Статус', 'Status'), tr('Превоз', 'Vehicle'), { label: tr('Поръчки', 'Orders'), num: 1 }, { label: tr('Поръчки €', 'Orders €'), num: 1 }, { label: tr('Км', 'Km'), num: 1 }, { label: tr('Гориво', 'Fuel'), num: 1 }, { label: tr('Бакшиши', 'Tips'), num: 1 }, { label: tr('Нето', 'Net'), num: 1 }, { label: tr('Часове', 'Hours'), num: 1 },
         { label: tr('€/ч', '€/h'), num: 1 }, { label: tr('Поръчки/ч', 'Orders/h'), num: 1 }, { label: tr('Км/поръчка', 'Km/order'), num: 1 }, { label: tr('Без поръчка', 'Idle'), num: 1 }, { label: tr('Дължи', 'Owes'), num: 1 }, tr('Проверки', 'Checks')],
       pSums.filter(A.worked).slice().reverse().map((x) => {
         const ds = A.dayStats(byDate.get(x.date), x);
         const pd = probs.days.find((p) => p.date === x.date);
         return h('tr', { class: 'click', onclick: () => go({ p: 'day', d: x.date }) },
-          td(`${dateBg(x.date)} ${weekday(x.date)}`), td(h('span', { class: `badge ${x.status}` }, STATUS[x.status] || x.status)),
+          td(`${dateBg(x.date)} ${weekday(x.date)}`), td(h('span', { class: `badge ${x.status}` }, STATUS[x.status] || x.status)), td(vehicleBadge(x.vehicle, true)),
           td(x.orders + (x.bonusOrders ? ` +${x.bonusOrders}` : ''), 1), td(m(x.orderPay), 1), td(n1(x.km), 1), td(m(x.fuel), 1),
           td(x.tips == null ? '—' : m(x.tips), 1), td(m(x.net), 1), td(x.hours == null ? '—' : n1(x.hours), 1),
           td(ds.perHour == null ? '—' : m(ds.perHour), 1), td(n1(ds.ordersPerHour), 1), td(n1(ds.kmPerOrder), 1), td(ds.idleMin == null ? '—' : hm(ds.idleMin / 60), 1),
@@ -289,13 +307,17 @@ function dayDetail(d, x, s, m, now = Date.now()) {
       h('dl', { class: 'kv' },
         h('dt', null, tr('Статус', 'Status')), h('dd', null, h('span', { class: `badge ${x.status}` }, STATUS[x.status] || x.status), x.settled ? tr(' · отчетен', ' · settled') : ''),
         h('dt', null, tr('Смяна', 'Shift')), h('dd', null, `${A.fmtTime(x.startedAt)} – ${A.fmtTime(x.endedAt)}`, d.breakMin ? ` (${tr('почивка', 'break')} ${d.breakMin} ${tr('мин', 'min')})` : ''),
-        h('dt', null, tr('Поръчки', 'Orders')), h('dd', null, `${x.orders}${x.bonusOrders ? ` + ${x.bonusOrders} ${tr('от шефа', 'from the boss')}` : ''} → ${m(x.orderPay)}`),
-        h('dt', null, tr('Км / гориво', 'Km / fuel')), h('dd', null, `${KM(x.km)} → ${m(x.fuel)}${d.kmManual != null ? tr(' (ръчно)', ' (manual)') : ''}`),
+        h('dt', null, tr('Превоз', 'Vehicle')), h('dd', { class: 'day-vehicle' }, vehicleBadge(x.vehicle), d.vehicle ? null : h('small', { class: 'muted' }, tr(' (не е записан – приема се собствена кола)', ' (not recorded – taken as own car)'))),
+        h('dt', null, tr('Поръчки', 'Orders')), h('dd', null, `${x.orders}${x.bonusOrders ? ` + ${x.bonusOrders} ${tr('от шефа', 'from the boss')}` : ''} → ${m(x.orderPay)}`
+          + (x.bikeExtra ? tr(` (вкл. ${m(x.bikeExtra)} за велосипед)`, ` (incl. ${m(x.bikeExtra)} for the bike)`) : '')
+          + ` · ${tr('след данък', 'after tax')} ${PCT(s.salaryTaxPct)}: ${m(x.orderPayNet)}`),
+        h('dt', null, tr('Км / гориво', 'Km / fuel')), h('dd', null, `${KM(x.km)}${d.kmManual != null ? tr(' (ръчно)', ' (manual)') : ''} → `
+          + (x.vehicle === 'own_car' ? `${m(x.fuel)} · ${tr('след данък', 'after tax')} ${PCT(s.fuelTaxPct)}: ${m(x.fuelNet)}` : tr(...NO_FUEL[x.vehicle]))),
         h('dt', null, tr('Начало / край каса', 'Start / end cash')), h('dd', null, `${m(x.startCash)} → ${x.cashCounted ? m(x.endCash) : tr('не е броено', 'not counted')}`),
         h('dt', null, tr('Събрано в брой', 'Collected in cash')), h('dd', null, `${m(x.cashCollected)} (${tr('предадено', 'handed in')} ${m(x.handedOver)})`),
         h('dt', null, tr('Разходи', 'Expenses')), h('dd', null, m(x.spent), (d.expenses || []).length ? ` (${d.expenses.map((e) => e.label).join(', ')})` : ''),
         h('dt', null, tr('Бакшиши', 'Tips')), h('dd', null, `${x.tips == null ? '—' : m(x.tips)} ${tr('в брой', 'cash')} · ${m(x.onlineTips)} ${tr('онлайн', 'online')}`),
-        h('dt', null, tr('Нето', 'Net')), h('dd', null, h('b', null, m(x.net))),
+        h('dt', null, tr('Нето (след данъци)', 'Net (after tax)')), h('dd', null, h('b', null, m(x.net)), ` · ${tr('бруто', 'gross')} ${m(x.grossNet)}`),
         h('dt', null, tr('Активни часове', 'Active hours')), h('dd', null, hm(ds.hours)),
         h('dt', null, tr('На час', 'Per hour')), h('dd', null, `${ds.perHour == null ? '—' : m(ds.perHour)} · ${n1(ds.ordersPerHour)} ${tr('поръчки/ч', 'orders/h')}`),
         h('dt', null, tr('Км на поръчка', 'Km per order')), h('dd', null, ds.kmPerOrder == null ? '—' : KM(ds.kmPerOrder)),

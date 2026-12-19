@@ -225,3 +225,12 @@ tr.odetail > td { background: var(--panel2); white-space: normal; }
 .refresh .stamp { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .refresh .stamp.bad { color: var(--bad); }
 .notice.deleted-day { border-radius: 8px; }
+/* Vehicle labels (own car / company car / bike) and the approval list on "People" */
+.veh { display: inline-block; white-space: nowrap; padding: .02rem .4rem; border-radius: 99px; font-size: .76rem; border: 1px solid var(--line); background: var(--panel2); color: var(--muted); }
+.veh-company_car { color: var(--accent); border-color: var(--accent); }
+.veh-bike { color: var(--ok); border-color: var(--ok); }
+.picker + .veh, .who-veh { margin-left: .5rem; }
+.actions { display: inline-flex; gap: .35rem; white-space: nowrap; }
+button.bad { color: var(--bad); border-color: var(--bad); }
+details.declined > summary { cursor: pointer; font-weight: 600; }
+.top nav .count { display: inline-block; min-width: 1.2em; margin-left: .3rem; padding: 0 .35rem; border-radius: 99px; background: var(--warn); color: #000; font-size: .72rem; font-weight: 700; text-align: center; }

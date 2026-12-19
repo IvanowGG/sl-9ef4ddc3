@@ -4,7 +4,11 @@ import { phoneToEmail } from './phone.js';
 import { fromRow } from './handover.js';
 import { tr } from './i18n.js';
 
-export const PROFILE_COLS = 'id,first_name,last_name,phone,egn_last4,role,team_id,approved,created_at,updated_at';
+export const PROFILE_COLS_OLD = 'id,first_name,last_name,phone,egn_last4,role,team_id,approved,created_at,updated_at';
+/** With migration 0003 (vehicle, language, declined). select=* is refused, so the columns are always named. */
+export const PROFILE_COLS = `${PROFILE_COLS_OLD},vehicle,lang,declined_at`;
+/** A profile row → always has vehicle / lang / declined_at (server without 0003: own car, bg, not declined). */
+export const withProfileDefaults = (p) => (p ? { ...p, vehicle: p.vehicle || 'own_car', lang: p.lang === 'en' ? 'en' : 'bg', declined_at: p.declined_at ?? null } : p);
 const PAGE = 1000;
 
 export const configured = () => /^https:\/\/.+/.test(SUPABASE_URL) && !SUPABASE_URL.includes('YOUR-PROJECT') && !SUPABASE_ANON_KEY.startsWith('YOUR-');
@@ -19,6 +23,8 @@ function bgError(e) {
 }
 const check = ({ data, error }) => { if (error) throw new Error(bgError(error)); return data; };
 /** Table / function of migration 0002 not on the server yet (PostgREST: PGRST202/205, Postgres: 42P01/42883). */
+/** Column / function of migration 0003 not on the server yet (42703 = undefined column, PGRST202/204, 42883). */
+export const missing0003 = (e) => /42703|PGRST20[24]|42883/.test(e?.code || '') || /vehicle|lang|declined_at|pending_profiles|admin_decide/.test(e?.message || '') && /not find|does not exist|schema cache/i.test(e?.message || '');
 const missing0002 = (e) => /PGRST20[25]|42P01|42883/.test(e?.code || '') || /handovers|settle_pref/.test(e?.message || '') && /not find|does not exist|schema cache/i.test(e?.message || '');
 const HANDOVER_COLS = 'id,user_id,created_at,created_by,method,given,change,days,due,note,deleted,deleted_reason,deleted_at,deleted_by';
 
@@ -31,6 +37,7 @@ export const handoverRow = (userId, h) => ({
 export async function supabaseBackend() {
   const { createClient } = await import('../vendor/supabase-js-2.120.1.esm.js');
   const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+  let has0003 = null; // null = not known yet, false = the server has no migration 0003 (old profile columns)
 
   async function pageAll(build) {
     const out = [];
@@ -52,9 +59,27 @@ export async function supabaseBackend() {
     async logout() { await sb.auth.signOut(); },
     async me() {
       const p = check(await sb.rpc('my_profile'));
-      return p && p.id ? p : null;
+      return p && p.id ? withProfileDefaults(p) : null;
     },
-    async profiles() { return check(await sb.from('profiles').select(PROFILE_COLS).order('last_name')); },
+    /** Every visible profile; without migration 0003 the old column list (vehicle = own car) — silently. */
+    async profiles() {
+      if (has0003 !== false) {
+        const { data, error } = await sb.from('profiles').select(PROFILE_COLS).order('last_name');
+        if (!error) { has0003 = true; return data.map(withProfileDefaults); }
+        if (!missing0003(error)) throw new Error(bgError(error));
+        has0003 = false;
+      }
+      return check(await sb.from('profiles').select(PROFILE_COLS_OLD).order('last_name')).map(withProfileDefaults);
+    },
+    /** Admin: drivers waiting for approval (oldest first); null when migration 0003 is not on the server. */
+    async pendingProfiles() {
+      if (has0003 === false) return null;
+      const { data, error } = await sb.rpc('pending_profiles');
+      if (error) { if (missing0003(error)) return null; throw new Error(bgError(error)); }
+      return (data || []).map(withProfileDefaults);
+    },
+    /** Admin: approve (true) or decline (false) a new driver. */
+    async decide(userId, approve) { check(await sb.rpc('admin_decide', { p_user: userId, p_approve: !!approve })); },
     async teams() { return check(await sb.from('teams').select('id,name,created_at').order('name')); },
     /** Every day of one driver (oldest first) as the app's day JSON. */
     async days(userId) {
@@ -118,8 +143,20 @@ export async function demoBackend(as = 'admin') {
     async session() { return logged ? { user: { id: meP.id } } : null; },
     async login() { logged = true; },
     async logout() { logged = false; },
-    async me() { return { ...meP }; },
-    async profiles() { return fx.profiles.filter(canSee).map((p) => ({ ...p })); },
+    async me() { return withProfileDefaults({ ...meP }); },
+    async profiles() { return fx.profiles.filter(canSee).map((p) => withProfileDefaults({ ...p })); },
+    async pendingProfiles() {
+      if (meP.role !== 'admin') throw new Error(tr('Само администратор одобрява нови шофьори.', 'Only an administrator approves new drivers.'));
+      return fx.profiles.filter((p) => !p.approved && !p.declined_at).sort((a, b) => (a.created_at < b.created_at ? -1 : 1))
+        .map(({ id, first_name, last_name, phone, egn_last4, vehicle, lang, created_at }) => withProfileDefaults({ id, first_name, last_name, phone, egn_last4, vehicle, lang, created_at }));
+    },
+    async decide(userId, approve) {
+      if (meP.role !== 'admin') throw new Error(tr('Само администратор одобрява нови шофьори.', 'Only an administrator approves new drivers.'));
+      if (userId === meP.id) throw new Error(tr('Не можете да одобрите / откажете себе си.', 'You cannot approve / decline yourself.'));
+      const p = fx.profiles.find((x) => x.id === userId);
+      if (!p) throw new Error(tr('Няма такъв потребител.', 'No such user.'));
+      Object.assign(p, { approved: !!approve, declined_at: approve ? null : new Date().toISOString() });
+    },
     async teams() { return fx.teams.map((t) => ({ ...t })); },
     async days(userId) { return seen(userId) ? structuredClone(fx.days[userId] || []) : []; },
     async daysRange(userIds, from, to) {

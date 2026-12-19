@@ -1,5 +1,6 @@
 // Tiny DOM helpers. Text always goes in as text nodes (never innerHTML) — names, addresses etc. come from users.
 import { tr, bi, lang } from './i18n.js';
+import { normVehicle, VEHICLE, VEHICLE_ICON } from './pay.js';
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -46,6 +47,11 @@ export const hm = (hours) => {
 export const ROLE = bi({ admin: ['Администратор', 'Administrator'], office: ['Офис', 'Office'], lead: ['Бригадир', 'Team lead'], driver: ['Шофьор', 'Driver'] });
 export const STATUS = bi({ ACTIVE: ['на смяна', 'on shift'], AWAITING: ['чака отчет', 'awaiting report'], DONE: ['затворен', 'closed'] });
 export const fullName = (p) => (p ? `${p.first_name} ${p.last_name}` : '—');
+/** Small vehicle label: "🚗 Own car" (missing → own car). short = icon only, the name in the tooltip. */
+export const vehicleBadge = (v, short = false) => {
+  const k = normVehicle(v);
+  return h('span', { class: `veh veh-${k}`, title: VEHICLE[k] }, VEHICLE_ICON[k], short ? null : ` ${VEHICLE[k]}`);
+};
 
 export function card(title, ...body) {
   return h('section', { class: 'card' }, title ? h('h2', null, title) : null, ...body);

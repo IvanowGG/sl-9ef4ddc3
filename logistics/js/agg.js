@@ -4,9 +4,12 @@
 //   Calc.kt   – km, fuel (km × ratePerKm or fuelOverride), cash, carry-over, tips (= extra cash after the count), net
 //   Work.kt   – Pay.tiered: orders 1..tierLimit of a month pay payLow, later ones payHigh; bonusOrders are paid too
 //   Settle.kt – owed per restaurant, late (office) handovers, what is still owed to the office
-// Settings (payLow / payHigh / tierLimit / rates / restaurants / zones) come from user_settings.data.
+//   pay.js    – vehicle of the day (own car / company car / bike), fuel money only for an own car, bike extra per
+//               order, taxes (salary 22 %, fuel 9 % by default); "net" uses the after-tax amounts
+// Settings (payLow / payHigh / tierLimit / rates / restaurants / zones / taxes) come from user_settings.data.
 
 import { tr, bi, lang } from './i18n.js';
+import { paySettingsFrom, dayPay, dayVehicle, PAY_DEFAULTS } from './pay.js';
 
 export const TZ = 'Europe/Sofia';
 
@@ -23,6 +26,8 @@ export const DEFAULTS = Object.freeze({
   dailyTarget: 0,
   restaurants: [],
   zones: [],
+  vehicle: 'own_car',
+  ...PAY_DEFAULTS,
 });
 
 const num = (v, def = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
@@ -44,6 +49,7 @@ export function settingsFrom(json) {
     dailyTarget: num(o.dailyTarget, 0),
     restaurants: Array.isArray(o.restaurants) ? o.restaurants.filter((r) => r && r.id) : [],
     zones: Array.isArray(o.zones) ? o.zones.filter((z) => z && z.id) : [],
+    ...paySettingsFrom(o),
   };
 }
 
@@ -229,17 +235,24 @@ export class Ledger {
     const hand = handed(d);
     const isCounted = counted(d);
     const tips = isCounted ? r2(end - start - (col - hand - sp)) : null;
-    const orderPay = tiered(this.ordersBefore(d.date), paidOrders(d), s);
-    const f = fuel(d);
+    const tierPay = tiered(this.ordersBefore(d.date), paidOrders(d), s);
+    const fuelCalc = fuel(d);
+    const p = dayPay({ vehicle: dayVehicle(d), tierPay, paidOrders: paidOrders(d), fuelCalc }, s);
     const cashOrders = os.filter((o) => (o.pay || 'CASH') === 'CASH');
     const res = {
       date: d.date,
       status: d.status || 'AWAITING',
       orders: os.length,
       bonusOrders: Math.max(0, d.bonusOrders | 0),
-      orderPay,
+      vehicle: p.vehicle,
+      tierPay,
+      bikeExtra: p.bikeExtra,
+      orderPay: p.salary, // gross, incl. the bike extra
+      orderPayNet: p.salaryNet,
       km: km(d),
-      fuel: f,
+      fuelCalc, // km × rate (or override) whatever the vehicle
+      fuel: p.fuel, // fuel money: own car only
+      fuelNet: p.fuelNet,
       startCash: start,
       endCash: end,
       spent: sp,
@@ -256,7 +269,8 @@ export class Ledger {
       owed: owed(d),
       settled: !!d.settled,
       pending: pending(d),
-      net: r2(orderPay + f + (tips ?? 0) - sp),
+      net: r2(p.salaryNet + p.fuelNet + (tips ?? 0) - sp), // after tax (tips are not taxed)
+      grossNet: r2(p.salary + p.fuel + (tips ?? 0) - sp),
       startedAt: numOrNull(d.startedAt),
       endedAt: numOrNull(d.endedAt),
     };
@@ -329,14 +343,22 @@ export function totals(sums) {
     closed: w.filter((s) => s.status === 'DONE').length,
     orders: 0, bonusOrders: 0, orderPay: 0, km: 0, fuel: 0, tips: 0, onlineTips: 0, spent: 0, net: 0,
     cashCollected: 0, paidOnline: 0, cashOrders: 0, paidOrders: 0, bags: 0, hours: 0, owed: 0,
+    orderPayNet: 0, fuelNet: 0, bikeExtra: 0, grossNet: 0, vehicles: { own_car: 0, company_car: 0, bike: 0 },
   };
   for (const s of w) {
     for (const k of ['orders', 'bonusOrders', 'orderPay', 'km', 'fuel', 'onlineTips', 'spent', 'net', 'cashCollected',
       'paidOnline', 'cashOrders', 'paidOrders', 'bags', 'owed']) t[k] += s[k];
+    // Newer fields (older / hand-made summaries without them: gross = after tax).
+    t.orderPayNet += num(s.orderPayNet, s.orderPay);
+    t.fuelNet += num(s.fuelNet, s.fuel);
+    t.bikeExtra += num(s.bikeExtra);
+    t.grossNet += num(s.grossNet, s.net);
+    t.vehicles[s.vehicle in t.vehicles ? s.vehicle : 'own_car']++;
     t.tips += s.tips ?? 0;
     t.hours += s.hours ?? 0;
   }
-  for (const k of ['orderPay', 'fuel', 'tips', 'onlineTips', 'spent', 'net', 'cashCollected', 'paidOnline', 'owed']) t[k] = r2(t[k]);
+  for (const k of ['orderPay', 'fuel', 'tips', 'onlineTips', 'spent', 'net', 'cashCollected', 'paidOnline', 'owed',
+    'orderPayNet', 'fuelNet', 'bikeExtra', 'grossNet']) t[k] = r2(t[k]);
   t.km = Math.round(t.km * 10) / 10;
   t.perHour = t.hours >= 0.1 ? r2(t.net / t.hours) : null;
   t.perOrder = t.orders > 0 ? r2(t.net / t.orders) : null;
@@ -397,7 +419,8 @@ export const fmtTime = (ms) => (ms == null ? '—' : timeFmt.format(new Date(ms)
 
 /**
  * Orders and their pay by hour of day (Europe/Sofia, by the time the order was taken). Each order is paid at the
- * rate of its place in the month (1..tierLimit → payLow, later → payHigh), like Pay.tiered.
+ * rate of its place in the month (1..tierLimit → payLow, later → payHigh), like Pay.tiered (+ the bike extra on a
+ * bike day; gross, before tax).
  * history = every day of the driver (for the month counts), days = the period shown.
  */
 export function byHour(days, settings, history = days) {
@@ -405,12 +428,13 @@ export function byHour(days, settings, history = days) {
   const buckets = Array.from({ length: 24 }, (_, h) => ({ hour: h, orders: 0, pay: 0 }));
   for (const d of days) {
     let n = l.ordersBefore(d.date);
+    const extra = dayVehicle(d) === 'bike' ? num(settings.bikeExtraPerOrder) : 0;
     for (const o of [...orders(d)].sort((a, b) => num(a.at) - num(b.at))) {
       n++;
       if (!o.at) continue;
       const b = buckets[hourOf(o.at)];
       b.orders++;
-      b.pay += n <= settings.tierLimit ? settings.payLow : settings.payHigh;
+      b.pay += (n <= settings.tierLimit ? settings.payLow : settings.payHigh) + extra;
     }
   }
   for (const b of buckets) b.pay = r2(b.pay);

@@ -46,6 +46,7 @@ function settings(startDate) {
     fuelPayFrom: 1, fuelPayTo: 5, salaryPayFrom: 20, salaryPayTo: 25, minFloat: 25, minFloatPaper: 20, coinRound: 0.1,
     uiLanguage: 'bg', onboardingDone: true, zones, restaurants: [...restaurants, ...extraRestaurants],
     officeOpenMin: 600, officeDeadlineMin: 1020,
+    vehicle: 'own_car', salaryTaxPct: 22, fuelTaxPct: 9, bikeExtraPerOrder: 0, // v2.5 (migration 0003)
   };
 }
 
@@ -214,17 +215,19 @@ const teams = [
   { id: '11111111-1111-4111-8111-111111111111', name: 'Морска гара' },
   { id: '22222222-2222-4222-8222-222222222222', name: 'Център' },
 ];
-const P = (n, first, last, role, team, approved = true) => ({
+const P = (n, first, last, role, team, approved = true, x = {}) => ({
   id: `00000000-0000-4000-8000-00000000000${n}`, first_name: first, last_name: last, phone: `35900000000${n}`,
-  egn_last4: '0000', role, team_id: team, approved, created_at: '2026-10-20T08:00:00Z', updated_at: '2026-10-20T08:00:00Z',
+  egn_last4: '0000', role, team_id: team, approved, created_at: x.created_at || '2026-10-20T08:00:00Z', updated_at: x.created_at || '2026-10-20T08:00:00Z',
+  vehicle: x.vehicle || 'own_car', lang: x.lang || 'bg', declined_at: x.declined_at || null, // migration 0003
 });
 const profiles = [
   P(1, 'Демо', 'Админов', 'admin', teams[0].id),
   P(2, 'Иван', 'Примеров', 'driver', teams[0].id),
-  P(3, 'Мария', 'Тестова', 'lead', teams[0].id),
-  P(4, 'Георги', 'Демов', 'driver', teams[1].id),
+  P(3, 'Мария', 'Тестова', 'lead', teams[0].id, true, { vehicle: 'bike' }),
+  P(4, 'Георги', 'Демов', 'driver', teams[1].id, true, { vehicle: 'company_car' }),
   P(5, 'Елена', 'Офисова', 'office', null),
-  P(6, 'Петър', 'Новаков', 'driver', null, false),
+  P(6, 'Петър', 'Новаков', 'driver', null, false, { vehicle: 'company_car', lang: 'en', created_at: '2026-12-08T07:40:00Z' }), // waiting for approval
+  P(7, 'Стоян', 'Отказов', 'driver', null, false, { created_at: '2026-12-09T16:05:00Z', declined_at: '2026-12-10T09:30:00Z' }), // declined
 ];
 const days = {};
 const settingsBy = {};
@@ -290,6 +293,17 @@ function ledgerFor(uid, mode, through, plan) {
   return list;
 }
 const D = (n) => profiles[n - 1].id;
+
+// v2.5: the vehicle of each day (work_days.data.vehicle). Older days have no field (= own car).
+//   Иван – own car, written on the December days; Георги – own car until 15.11, then a company car (fuel card →
+//   no fuel money); Мария – bike every day (+0,30 € per order); Петър (pending) – company car.
+for (const d of days[D(2)]) if (d.date >= '2026-12-01') d.vehicle = 'own_car';
+for (const d of days[D(4)]) if (d.date >= '2026-11-16') d.vehicle = 'company_car';
+for (const d of days[D(3)]) d.vehicle = 'bike';
+for (const d of days[D(6)]) d.vehicle = 'company_car';
+Object.assign(settingsBy[D(3)], { vehicle: 'bike', bikeExtraPerOrder: 0.3 });
+Object.assign(settingsBy[D(4)], { vehicle: 'company_car' });
+Object.assign(settingsBy[D(6)], { vehicle: 'company_car', uiLanguage: 'en' });
 ledgerFor(D(2), 'OFFICE', '2026-12-01', [[2, 0, 5, 'в офиса, Морска гара'], [1, 0, 0, '']]);
 ledgerFor(D(4), 'BANK', '2026-11-20', [[2, 9, 0, 'банкомат ДСК'], [2, -15, 0, 'банкомат Пощенска банка'], [1, 0, 0, '']]);
 // one deleted record (wrong amount, typed again) – shown struck through, moves nothing
