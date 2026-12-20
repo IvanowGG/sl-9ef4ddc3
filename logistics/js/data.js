@@ -182,6 +182,12 @@ export async function supabaseBackend() {
         p_code: f.code, p_name: f.name, p_path: path, p_sha256: sha, p_size: buf.byteLength, p_required: !!f.required, p_notes: f.notes || '',
         p_base: f.base ?? null, p_for: f.for ?? null, p_title: f.title || '', p_rollback: !!f.rollback, p_status: f.status || 'published',
       }));
+      // A newer real release ends a force on an older version (else the old apps stay pinned to it).
+      if ((f.status || 'published') === 'published' && f.for == null) {
+        const l = await sb.rpc('release_admin_list');
+        const fb = l.data?.force_base;
+        if (!l.error && fb != null && fb < f.code) check(await sb.rpc('release_force', { p_base: null }));
+      }
       return { path, sha };
     },
   };
