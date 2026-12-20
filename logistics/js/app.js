@@ -6,6 +6,7 @@ import { renderDashboard } from './dashboard.js';
 import { renderTeam } from './team.js';
 import { renderPeople, splitPeople } from './people.js';
 import { renderLogs } from './logsUi.js';
+import { renderReleases } from './releasesUi.js';
 import { tr, lang, setLang, onLang, LANG_KEY } from './i18n.js';
 
 const app = document.getElementById('app');
@@ -235,6 +236,7 @@ function shell(main) {
   if (me.role !== 'driver') tabs.push(['team', me.role === 'lead' ? tr('Моят екип', 'My team') : tr('Екип', 'Team')]);
   if (me.role === 'admin') tabs.push(['people', tr('Хора', 'People')]);
   tabs.push(['logs', tr('Логове', 'Logs')]);
+  if (me.role === 'admin') tabs.push(['updates', tr('Обновления', 'Updates')]);
   const waiting = me.role === 'admin' ? splitPeople(ctx.profiles, ctx.pending).pending.length : 0;
   stampEl = h('span', { class: 'stamp muted small', 'aria-live': 'polite' });
   updateStamp();
@@ -291,6 +293,8 @@ async function render({ quiet = false } = {}) {
   try {
     if (r.view === 'people' && me.role === 'admin') {
       renderPeople(main, { backend, me, profiles, teams, pending: ctx.pending, toast, reload: async () => { await loadCtx(); render(); } });
+    } else if (r.view === 'updates' && me.role === 'admin') {
+      await renderReleases(main, { backend, me, toast, reload: () => render({ quiet: true }) });
     } else if (r.view === 'logs') {
       await renderLogs(main, { backend, me, profiles, teams, state: r, go, today: today() });
     } else if (r.view === 'team' && me.role !== 'driver') {

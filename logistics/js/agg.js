@@ -79,12 +79,14 @@ export const endCash = (d) => r2(num(d.paper) + num(d.coins) + num(d.smallChange
 export const handed = (d) => r2(sumOf(vals(d.handedOver), (x) => x));
 export const withdrawn = (d) => r2(sumOf(d.withdrawals || [], (w) => num(w.a)));
 export const lateTotal = (d) => r2(sumOf((d.settlements || []).filter((s) => s.late), (s) => num(s.a)));
+/** Debt the restaurants cleared by rounding during the shift (31.01 paid with 31.00 → 0.01; 31.06 → 31.10 → −0.04). */
+export const roundOff = (d) => r2(sumOf(vals(d.roundOff), (x) => x));
 export const paidOrders = (d) => orders(d).length + Math.max(0, d.bonusOrders | 0);
 
 /** Cash taken from customers (belongs to the restaurants). */
 export function collected(d) {
   const declared = d.declaredOwed && Object.keys(d.declaredOwed).length ? d.declaredOwed : null;
-  if (declared) return r2(handed(d) + sumOf(vals(declared), (x) => x));
+  if (declared) return r2(handed(d) + roundOff(d) + sumOf(vals(declared), (x) => x));
   return r2(sumOf(orders(d).filter((o) => (o.pay || 'CASH') === 'CASH'), (o) => num(o.amt)));
 }
 
@@ -120,12 +122,13 @@ export function owedBy(d) {
   } else {
     const c = collectedBy(d);
     const h = d.handedOver || {};
+    const ro = d.roundOff || {};
     base = {};
-    for (const k of new Set([...Object.keys(c), ...Object.keys(h)])) base[k] = (c[k] || 0) - num(h[k]);
+    for (const k of new Set([...Object.keys(c), ...Object.keys(h), ...Object.keys(ro)])) base[k] = (c[k] || 0) - num(h[k]) - num(ro[k]);
   }
   const out = {};
   for (const [rid, v] of Object.entries(base)) {
-    const late = sumOf((d.settlements || []).filter((s) => s.late && s.r === rid), (s) => num(s.a));
+    const late = sumOf((d.settlements || []).filter((s) => s.late && s.r === rid), (s) => num(s.a) + num(s.rd));
     const left = r2(num(v) - late);
     if (left > 0.004) out[rid] = left;
   }
@@ -234,7 +237,8 @@ export class Ledger {
     const col = collected(d);
     const hand = handed(d);
     const isCounted = counted(d);
-    const tips = isCounted ? r2(end - start - (col - hand - sp)) : null;
+    // Rounding the restaurant accepted is the driver's (owed no more).
+    const tips = isCounted ? r2(end - start - (col - hand - roundOff(d) - sp)) : null;
     const tierPay = tiered(this.ordersBefore(d.date), paidOrders(d), s, ...rates(dayVehicle(d), s));
     const fuelCalc = fuel(d);
     const p = dayPay({ vehicle: dayVehicle(d), tierPay, paidOrders: paidOrders(d), fuelCalc }, s);

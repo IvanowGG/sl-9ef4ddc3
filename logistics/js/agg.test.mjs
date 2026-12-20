@@ -182,3 +182,16 @@ test('phone → login e-mail (same rule as normalize_phone in SQL)', async () =>
   assert.equal(phoneToEmail('0888123456'), '359888123456@phone.shiftledger.app');
   assert.equal(prettyPhone('359888123456'), '+359 888 123 456');
 });
+
+test('restaurant rounding (roundOff / late rd) clears the debt like Settle.kt', () => {
+  const orders = [{ r: 'a', amt: 31.01, pay: 'CASH' }, { r: 'b', amt: 31.06, pay: 'CASH' }];
+  // In the shift: a took 31.00 (+0.01 rounded), b took 31.10 (−0.04).
+  const d = { date: '2026-12-19', status: 'DONE', orders, handedOver: { a: 31, b: 31.1 }, roundOff: { a: 0.01, b: -0.04 } };
+  assert.deepEqual(A.owedBy(d), {});
+  // Late: settled after the count, rounding on the settlement.
+  const late = { date: '2026-12-19', status: 'DONE', orders: [orders[0]], settlements: [{ r: 'a', a: 31, rd: 0.01, late: true, p: 'RESTAURANT' }] };
+  assert.deepEqual(A.owedBy(late), {});
+  // Declared debt: collected includes the rounding.
+  const dec = { date: '2026-12-19', status: 'DONE', handedOver: { a: 31 }, roundOff: { a: 0.01 }, declaredOwed: { a: 5 } };
+  assert.equal(A.collected(dec), 36.01);
+});

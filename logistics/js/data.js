@@ -3,6 +3,7 @@ import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../config.js';
 import { phoneToEmail } from './phone.js';
 import { fromRow } from './handover.js';
 import { tr } from './i18n.js';
+import { BUCKET, objectName, missing0007 } from './releases.js';
 
 export const PROFILE_COLS_OLD = 'id,first_name,last_name,phone,egn_last4,role,team_id,approved,created_at,updated_at';
 /** With migration 0003 (vehicle, language, declined). select=* is refused, so the columns are always named. */
@@ -148,7 +149,48 @@ export async function supabaseBackend() {
     async setSettlePref(userId, mode, through, at) {
       return check(await sb.rpc('set_settle_pref', { p_user: userId, p_mode: mode, p_through: through || '', p_at: at }));
     },
+    // ---- app releases (admin "Обновления", migration 0007). null = migration not run.
+    async releases() {
+      const { data, error } = await sb.rpc('release_admin_list');
+      if (error) { if (missing0007(error)) return null; throw new Error(bgError(error)); }
+      return data;
+    },
+    async installs() {
+      const { data, error } = await sb.rpc('release_installs');
+      if (error) { if (missing0007(error)) return null; throw new Error(bgError(error)); }
+      return data;
+    },
+    /** null / undefined fields are kept as they are. */
+    async editRelease(code, { title = null, notes = null, required = null, rollback = null, status = null, name = null } = {}) {
+      check(await sb.rpc('release_edit', { p_code: code, p_title: title, p_notes: notes, p_required: required, p_rollback: rollback, p_status: status, p_name: name }));
+    },
+    async deleteRelease(code) {
+      const path = check(await sb.rpc('release_delete', { p_code: code }));
+      if (path) {
+        const { error } = await sb.storage.from(BUCKET).remove([path]);
+        if (error) throw new Error(tr(`Записът е изтрит, но файлът ${path} остана: ${error.message}`, `The entry is deleted but the file ${path} is left: ${error.message}`));
+      }
+    },
+    async forceRelease(base) { check(await sb.rpc('release_force', { p_base: base ?? null })); },
+    async uploadRelease(file, f) {
+      const buf = await file.arrayBuffer();
+      const sha = await sha256Hex(buf);
+      const path = objectName(f.code, sha);
+      const up = await sb.storage.from(BUCKET).upload(path, buf, { contentType: 'application/vnd.android.package-archive', upsert: false });
+      if (up.error && !/already exists|Duplicate/i.test(up.error.message || '')) throw new Error(bgError(up.error));
+      check(await sb.rpc('publish_release2', {
+        p_code: f.code, p_name: f.name, p_path: path, p_sha256: sha, p_size: buf.byteLength, p_required: !!f.required, p_notes: f.notes || '',
+        p_base: f.base ?? null, p_for: f.for ?? null, p_title: f.title || '', p_rollback: !!f.rollback, p_status: f.status || 'published',
+      }));
+      return { path, sha };
+    },
   };
+}
+
+/** sha-256 of a file's bytes as hex (Web Crypto). */
+export async function sha256Hex(buf) {
+  const d = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** The fixture with RLS imitated: ?demo=1&as=admin|office|lead|driver */
@@ -228,5 +270,79 @@ export async function demoBackend(as = 'admin') {
       Object.assign(st, { settleMode: mode, settledThrough: through || '', settlePrefAt: at });
       return true;
     },
+    // ---- app releases (in memory)
+    async releases() {
+      if (meP.role !== 'admin') throw new Error('admin only');
+      const rel = demoRel();
+      return structuredClone({ ...rel, releases: rel.releases.map((r) => ({ ...r, users: rel.installs.filter((i) => i.version_code === r.version_code).length })) });
+    },
+    async installs() {
+      if (meP.role !== 'admin') throw new Error('admin only');
+      const rel = demoRel();
+      return fx.profiles.map((p) => {
+        const i = rel.installs.find((x) => x.user_id === p.id);
+        return { id: p.id, first_name: p.first_name, last_name: p.last_name, role: p.role, approved: p.approved,
+          version_code: i?.version_code ?? null, base_code: i?.base_code ?? null, version_name: i?.version_name ?? null, seen_at: i?.seen_at ?? null,
+          day_version: i ? null : (p.approved ? '2.7.5' : null), day_at: i || !p.approved ? null : '2026-12-18T21:40:00Z' };
+      });
+    },
+    async editRelease(code, { title = null, notes = null, required = null, rollback = null, status = null, name = null } = {}) {
+      const r = demoRel().releases.find((x) => x.version_code === code);
+      if (!r) throw new Error(`no release ${code}`);
+      if (title != null) r.title = title.slice(0, 80);
+      if (notes != null) r.notes = notes.slice(0, 2000);
+      if (required != null) r.required = !!required;
+      if (rollback != null) r.rollback_allowed = !!rollback;
+      if (status != null) r.status = status;
+      if (name != null && name.trim()) r.version_name = name.trim().slice(0, 32);
+      r.updated_at = new Date().toISOString();
+    },
+    async deleteRelease(code) {
+      const rel = demoRel();
+      const r = rel.releases.find((x) => x.version_code === code);
+      if (!r) throw new Error(`no release ${code}`);
+      rel.releases = rel.releases.filter((x) => x !== r);
+      const base = r.base_code ?? r.version_code;
+      if (rel.force_base === base && !rel.releases.some((x) => (x.base_code ?? x.version_code) === base)) rel.force_base = null;
+    },
+    async forceRelease(base) {
+      const rel = demoRel();
+      if (base != null && !rel.releases.some((x) => x.status === 'published' && (x.base_code ?? x.version_code) === base)) throw new Error(`version ${base} is not published`);
+      rel.force_base = base ?? null;
+      rel.force_set_at = new Date().toISOString();
+    },
+    async uploadRelease(file, f) {
+      const buf = await file.arrayBuffer();
+      const sha = await sha256Hex(buf);
+      const rel = demoRel();
+      rel.releases = rel.releases.filter((x) => x.version_code !== f.code);
+      rel.releases.unshift({ version_code: f.code, version_name: f.name, path: objectName(f.code, sha), sha256: sha, size_bytes: buf.byteLength,
+        required: !!f.required, notes: f.notes || '', created_at: new Date().toISOString(), base_code: f.base ?? f.code, for_code: f.for ?? null,
+        title: f.title || '', status: f.status || 'published', rollback_allowed: !!f.rollback, updated_at: null });
+      rel.releases.sort((a, b) => b.version_code - a.version_code);
+      return { path: objectName(f.code, sha), sha };
+    },
   };
+
+  function demoRel() {
+    if (fx.releases) return fx.releases;
+    const at = (d) => `${d}T10:00:00Z`;
+    const r = (code, name, d, extra = {}) => ({ version_code: code, version_name: name, path: `ShiftLedger-${code}-demo0000.apk`, sha256: '0'.repeat(64),
+      size_bytes: 3_500_000 + code * 100, required: false, notes: '', created_at: at(d), base_code: code, for_code: null, title: '',
+      status: 'published', rollback_allowed: false, updated_at: null, ...extra });
+    const drivers = fx.profiles.filter((p) => p.approved);
+    fx.releases = {
+      force_base: null, force_set_at: null,
+      releases: [
+        r(231, '2.7.6-r231', '2026-12-20', { base_code: 22, for_code: 230, title: tr('Връщане към 2.7.6', 'Back to 2.7.6') }),
+        r(230, '2.7.7', '2026-12-20', { rollback_allowed: true, title: tr('Закръгляне в ресторантите', 'Restaurant rounding'), notes: tr('Отчетът в ресторантите се закръгля до 0.10.', 'Restaurant cash is rounded to 0.10.') }),
+        r(22, '2.7.6', '2026-12-19', { notes: tr('Нов старт в Happy.', 'New Happy start flow.') }),
+        r(21, '2.7.5', '2026-12-18', { required: true }),
+        r(17, '2.7.1', '2026-12-10', { required: true }),
+      ],
+      installs: drivers.slice(0, 3).map((p, i) => ({ user_id: p.id, version_code: [230, 22, 231][i], base_code: [230, 22, 22][i],
+        version_name: ['2.7.7', '2.7.6', '2.7.6-r231'][i], seen_at: at('2026-12-20') })),
+    };
+    return fx.releases;
+  }
 }

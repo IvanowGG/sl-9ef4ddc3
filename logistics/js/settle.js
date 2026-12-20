@@ -35,7 +35,7 @@ export function settleRows(day, restaurants = [], now = Date.now()) {
   const rows = [];
   for (const rid of ids) {
     const handed = r2(num(handedOver[rid]));
-    const cash = declared ? r2(handed + num(declared[rid])) : r2(num(col[rid]));
+    const cash = declared ? r2(handed + num((day.roundOff || {})[rid]) + num(declared[rid])) : r2(num(col[rid]));
     if (cash <= 0.004) continue;
     const mine = sts.filter((s) => s && s.r === rid);
     const sum = (f) => r2(mine.filter(f).reduce((a, s) => a + num(s.a), 0));
