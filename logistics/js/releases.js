@@ -139,4 +139,29 @@ export function needRollbackBuild(installs, list, base) {
     && !builds.some((r) => r.version_code > u.version_code));
 }
 
+// ---- one person (migration 0008)
+/** Versions that can be sent to one person: normal builds, published or draft, newest first. */
+export const sendable = (releases) => (releases || []).filter((r) => r.status !== 'hidden' && !isRollbackBuild(r))
+  .sort((a, b) => b.version_code - a.version_code);
+
+/** The server answers with the personal invitations (0008 is run). An empty list can't tell → true. */
+export const hasInvites = (installs) => !(installs || []).length || installs.some((u) => 'invite' in u);
+
+/** Which buttons make sense for this person and the chosen release. */
+export function personActions(u, r) {
+  const open = !!u.invite && !u.invite.installed_at;
+  const newer = !!r && (u.version_code == null || u.version_code < r.version_code);
+  return { require: newer, test: newer, show: open || (newer && (r.status || 'published') === 'published'), cancel: !!u.invite };
+}
+
+/** { text, cls } of the person's invitation, or null. */
+export function inviteLabel(inv, releases) {
+  if (!inv) return null;
+  const v = nameOf(releases, inv.version_code);
+  const kind = inv.kind === 'required' ? tr(`Задължителна ${v}`, `Required ${v}`)
+    : inv.kind === 'test' ? tr(`Поканен за тест ${v}`, `Invited to test ${v}`) : tr(`Показан прозорец ${v}`, `Window shown ${v}`);
+  const step = inv.installed_at ? tr('инсталирана ✓', 'installed ✓') : inv.delivered_at ? tr('стигна до телефона', 'reached the phone') : tr('чака телефона', 'waiting for the phone');
+  return { text: `${kind} · ${step}`, cls: inv.installed_at ? 'DONE' : 'warn', at: inv.installed_at || inv.delivered_at || inv.sent_at };
+}
+
 export const sizeMb = (b) => (b ? `${(b / 1048576).toFixed(2)} MB` : '—');

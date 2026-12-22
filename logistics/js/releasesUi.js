@@ -5,7 +5,7 @@ import { TZ } from './agg.js';
 import * as R from './releases.js';
 
 // Filter of the users table lives for the visit (the 60 s refresh keeps it).
-const state = { users: 'all', who: null };
+const state = { users: 'all', who: null, send: null, note: '' };
 const when = (iso) => (iso ? new Date(iso).toLocaleString(locale(), { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' }) : '—');
 
 /** ctx: { backend, me, toast, reload } */
@@ -154,11 +154,37 @@ export async function renderReleases(main, { backend, me, toast, reload }) {
 
   // ---- 3. users
   function usersCard() {
+    const ready = R.hasInvites(installs);
+    const options = R.sendable(releases);
+    const chosen = options.find((r) => r.version_code === state.send) || options[0] || null;
+    const pick = h('select', { 'data-send': '1' }, ...options.map((r) => h('option', { value: String(r.version_code) },
+      `${r.version_name} (${r.version_code})${r.status === 'draft' ? tr(' · чернова', ' · draft') : ''}`)));
+    if (chosen) pick.value = String(chosen.version_code);
+    pick.onchange = () => { state.send = Number(pick.value); reload(); };
+    const note = h('input', { type: 'text', maxlength: '300', placeholder: tr('Бележка към човека (по избор)', 'Note to the person (optional)') });
+    note.value = state.note;
+    note.oninput = () => { state.note = note.value; };
+    const personButtons = (u) => {
+      if (!ready || !chosen) return [];
+      const can = R.personActions(u, chosen);
+      const send = (kind, ok) => (b) => act(b, () => backend.inviteRelease(u.id, chosen.version_code, kind, state.note.trim()), ok);
+      const mk = (label, on, fn, cls) => { const b = button(label, fn, cls); b.disabled = !on; return b; };
+      return [
+        mk(tr('Направи задължителна', 'Make required'), can.require, (b) => {
+          if (confirm(tr(`${fullName(u)} ще трябва да инсталира ${chosen.version_name}. Продължи?`, `${fullName(u)} will have to install ${chosen.version_name}. Continue?`))) send('required', tr('Изпратено като задължителна.', 'Sent as required.'))(b);
+        }),
+        mk(tr('Покани за тест', 'Invite to test'), can.test, send('test', tr('Поканата е изпратена.', 'Invitation sent.'))),
+        mk(tr('Покажи прозореца', 'Show the window'), can.show, send('show', tr('Прозорецът ще се отвори на телефона.', 'The window will open on the phone.'))),
+        can.cancel ? button(tr('Махни', 'Remove'), (b) => act(b, () => backend.cancelInvite(u.id), tr('Махнато.', 'Removed.')), 'small ghost bad') : null,
+      ].filter(Boolean);
+    };
+    const inviteLine = (u) => { const l = R.inviteLabel(u.invite, releases); return l ? h('div', { style: 'margin-top:.25rem' }, h('span', { style: 'margin-left:0', class: `badge ${l.cls}` }, l.text), h('div', { class: 'small muted' }, when(l.at), u.invite.note ? ` · ${u.invite.note}` : '')) : null; };
     const rows = installs
       .map((u) => ({ u, s: R.userStatus(u, releases, target) }))
       .filter(({ s }) => state.users === 'all' || s.key !== 'on')
       .map(({ u, s }) => h('tr', { 'data-user': u.id, class: u.approved === false ? 'muted' : '' },
-        td(fullName(u)),
+        td(ready ? h('div', { style: 'white-space:normal;width:min(21rem,72vw)' }, h('strong', null, fullName(u)), inviteLine(u),
+          h('div', { class: 'actions', style: 'flex-wrap:wrap;justify-content:flex-start;margin-top:.35rem' }, ...personButtons(u))) : fullName(u)),
         td(ROLE[u.role] || u.role),
         td(s.source === 'app' ? h('span', null, s.name || '—', h('span', { class: 'muted small' }, ` (${s.code}${s.base !== s.code ? ` → ${R.nameOf(releases, s.base)}` : ''})`))
           : s.source === 'day' ? h('span', { class: 'muted' }, tr(`последен ден качен с v${s.name}`, `last day uploaded with v${s.name}`)) : '—'),
@@ -167,6 +193,11 @@ export async function renderReleases(main, { backend, me, toast, reload }) {
     const seg = (k, label) => h('button', { type: 'button', class: state.users === k ? 'on' : '', onclick: () => { state.users = k; reload(); } }, label);
     return card(tr('Кой на коя версия е', 'Who runs which version'),
       h('div', { class: 'row' }, h('span', { class: 'seg' }, seg('all', tr('Всички', 'All')), seg('off', tr(`Не са на ${targetName}`, `Not on ${targetName}`)))),
+      ready ? h('div', { class: 'row' }, h('label', { class: 'inline' }, tr('Изпрати на един човек: ', 'Send to one person: '), pick), h('span', { style: 'flex:1' }, note)) : null,
+      ready ? h('p', { class: 'muted small' }, tr('Избери версията и натисни бутона до човека. Чернова вижда само поканеният. Телефонът я получава, щом приложението се отвори, или до няколко минути, ако е отворено.',
+        'Choose the version, then press the button next to the person. Only the invited person sees a draft. The phone gets it when the app is opened, or within minutes if it is open.'))
+        : h('p', { class: 'notice' }, tr('За бутоните „само за един човек“ пусни supabase/migrations/0008_release_invites.sql в Supabase SQL editor.',
+          'For the one-person buttons run supabase/migrations/0008_release_invites.sql in the Supabase SQL editor.')),
       table([tr('Име', 'Name'), tr('Роля', 'Role'), tr('Версия', 'Version'), tr('Видян', 'Seen'), tr('Статус', 'Status')], rows,
         { scroll: true, empty: tr('Всички са на целевата версия.', 'Everybody is on the target version.') }),
       h('p', { class: 'muted small' }, tr('Приложенията от 2.7.7 нататък докладват версията си при всяка проверка за обновления; по-старите се виждат само по версията на последния качен ден.',

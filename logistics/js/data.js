@@ -172,6 +172,9 @@ export async function supabaseBackend() {
       }
     },
     async forceRelease(base) { check(await sb.rpc('release_force', { p_base: base ?? null })); },
+    /** One person (migration 0008): kind = required | test | show. */
+    async inviteRelease(userId, code, kind, note = '') { check(await sb.rpc('release_invite', { p_user: userId, p_code: code, p_kind: kind, p_note: note })); },
+    async cancelInvite(userId) { check(await sb.rpc('release_invite_cancel', { p_user: userId })); },
     async uploadRelease(file, f) {
       const buf = await file.arrayBuffer();
       const sha = await sha256Hex(buf);
@@ -289,7 +292,7 @@ export async function demoBackend(as = 'admin') {
         const i = rel.installs.find((x) => x.user_id === p.id);
         return { id: p.id, first_name: p.first_name, last_name: p.last_name, role: p.role, approved: p.approved,
           version_code: i?.version_code ?? null, base_code: i?.base_code ?? null, version_name: i?.version_name ?? null, seen_at: i?.seen_at ?? null,
-          day_version: i ? null : (p.approved ? '2.7.5' : null), day_at: i || !p.approved ? null : '2026-12-18T21:40:00Z' };
+          day_version: i ? null : (p.approved ? '2.7.5' : null), day_at: i || !p.approved ? null : '2026-12-18T21:40:00Z', invite: rel.invites?.[p.id] ?? null };
       });
     },
     async editRelease(code, { title = null, notes = null, required = null, rollback = null, status = null, name = null } = {}) {
@@ -317,6 +320,14 @@ export async function demoBackend(as = 'admin') {
       rel.force_base = base ?? null;
       rel.force_set_at = new Date().toISOString();
     },
+    async inviteRelease(userId, code, kind, note = '') {
+      const rel = demoRel();
+      const now = new Date().toISOString();
+      const old = rel.invites?.[userId];
+      rel.invites = { ...rel.invites, [userId]: kind === 'show' && old && !old.installed_at ? { ...old, sent_at: now, delivered_at: null }
+        : { version_code: code, kind, note, sent_at: now, delivered_at: null, installed_at: null } };
+    },
+    async cancelInvite(userId) { const rel = demoRel(); rel.invites = { ...rel.invites }; delete rel.invites[userId]; },
     async uploadRelease(file, f) {
       const buf = await file.arrayBuffer();
       const sha = await sha256Hex(buf);

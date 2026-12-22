@@ -81,3 +81,18 @@ test('missing migration 0007 is recognised', () => {
   assert.ok(R.missing0007({ message: 'Could not find the function public.release_installs without parameters in the schema cache' }));
   assert.ok(!R.missing0007({ code: '42501', message: 'admin only' }));
 });
+
+test('one person: what can be sent and which buttons are on', () => {
+  assert.deepEqual(R.sendable(releases).map((r) => r.version_code), [240, 230, 22, 17]); // draft yes, rollback build no
+  const pub = releases[2], draft = releases[4];
+  assert.deepEqual(R.personActions({ version_code: 22 }, pub), { require: true, test: true, show: true, cancel: false });
+  assert.deepEqual(R.personActions({ version_code: 230 }, pub), { require: false, test: false, show: false, cancel: false });
+  assert.equal(R.personActions({ version_code: 230 }, draft).show, false); // a draft is shown only through an invitation
+  assert.equal(R.personActions({ version_code: 230, invite: { version_code: 240 } }, draft).show, true);
+  assert.equal(R.personActions({}, pub).require, true); // old app, version unknown
+  assert.equal(R.hasInvites([{ id: 1 }]), false);
+  assert.equal(R.hasInvites([{ id: 1, invite: null }]), true);
+  assert.equal(R.inviteLabel(null, releases), null);
+  assert.match(R.inviteLabel({ version_code: 240, kind: 'test' }, releases).text, /2\.7\.8|240/);
+  assert.equal(R.inviteLabel({ version_code: 230, kind: 'required', installed_at: 'x' }, releases).cls, 'DONE');
+});
